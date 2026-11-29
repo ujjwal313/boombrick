@@ -14,6 +14,7 @@ import (
 	"github.com/veandco/go-sdl2/sdl"
 
 	"github.com/ujjwal313/boombrick/assets"
+	"github.com/ujjwal313/boombrick/internal/eq"
 	"github.com/ujjwal313/boombrick/internal/fixture"
 	"github.com/ujjwal313/boombrick/internal/library"
 	lrc "github.com/ujjwal313/boombrick/internal/lyrics"
@@ -27,6 +28,7 @@ import (
 	"github.com/ujjwal313/boombrick/internal/screens"
 	"github.com/ujjwal313/boombrick/internal/screens/browse"
 	downloadsscreen "github.com/ujjwal313/boombrick/internal/screens/downloads"
+	"github.com/ujjwal313/boombrick/internal/screens/equaliser"
 	"github.com/ujjwal313/boombrick/internal/screens/home"
 	lyricsscreen "github.com/ujjwal313/boombrick/internal/screens/lyrics"
 	"github.com/ujjwal313/boombrick/internal/screens/nowplaying"
@@ -142,6 +144,10 @@ type Options struct {
 	// The app calls them as it starts and each time a switch changes.
 	Hold     func(on bool)
 	ImportOn func(on bool)
+	// Equaliser keeps the player on the curve of the output in use. Without
+	// it there is no Equaliser page, nor its rows in Settings and the quick
+	// menu.
+	Equaliser *eq.Control
 }
 
 // Releases is what the app needs from a release checker. *release.Checker
@@ -251,7 +257,7 @@ type App struct {
 	grounds    *grounds     // a new accent's backgrounds, rendered before its fade starts
 	accentDue  bool         // what plays changed with the screen off: its accent is due when it is on
 	arts       atomic.Bool  // art finished since poll last looked
-	redraw     atomic.Bool  // lyrics, YouTube Music's answers, Settings' meter or releases, or an import have news to draw
+	redraw     atomic.Bool  // lyrics, YouTube Music's or Radio's answers, the equaliser's changes, Settings' meter or releases, or an import have news to draw
 	downloaded atomic.Bool  // the download queue changed since poll last looked
 	landed     atomic.Bool  // and downloads landed, to show in the library
 	fontsIn    atomic.Bool  // and fonts arrived, for text that drew as missing
@@ -461,7 +467,8 @@ func (a *App) radioTab() screens.Screen {
 	return radioscreen.NewTab(&radioscreen.Env{Nav: a, Dir: a.opts.Radio, Saved: a.opts.Stations, Player: a.opts.Player})
 }
 
-// quickMenu makes the quick menu, and the Settings screen it opens.
+// quickMenu makes the quick menu, the Settings screen it opens and the
+// Equaliser page.
 func (a *App) quickMenu() *quickmenu.Menu {
 	act := quickmenu.Actions{Sleep: a.opts.Player.Sleep, SetSleep: a.opts.Player.SetSleep,
 		ScreenOff: func() { a.setDark(true) }, OpenSettings: func() {}, Quit: func() { a.quit = true }}
@@ -469,6 +476,17 @@ func (a *App) quickMenu() *quickmenu.Menu {
 	act.Live = func() bool { return a.last.Track.Live() }
 	if a.opts.Background != nil {
 		act.PlayInBackground = a.playInBackground
+	}
+	// The Equaliser page opens from the quick menu over whatever is shown, and
+	// from Settings as one of its pages.
+	var eqPage *equaliser.Page
+	if c := a.opts.Equaliser; c != nil {
+		eqPage = equaliser.New(c, a.Toast)
+		a.forward(c.Ready(), &a.redraw)
+		over := &returning{Screen: eqPage, shell: a.shell, from: -1}
+		at := a.shell.add(overlay{button: input.None, screen: over})
+		act.OpenEqualiser = func() { over.open(at, time.Now()) }
+		act.Equaliser = eqPage.Preset
 	}
 	if a.opts.Prefs != nil {
 		o := settingsscreen.Options{Prefs: a.opts.Prefs, Player: a.opts.Player, Card: a.card, Toast: a.Toast,
@@ -497,6 +515,9 @@ func (a *App) quickMenu() *quickmenu.Menu {
 			o.Copies = a.env.Import != nil
 		}
 		o.Integrations, o.Switched = a.integrations(), a.switched
+		if eqPage != nil {
+			o.Equaliser = eqPage // a nil *Page would make an Equaliser that isn't nil
+		}
 		at := a.shell.add(overlay{button: input.None, screen: settingsscreen.New(o)})
 		act.OpenSettings = func() { a.shell.openOverlay(at, time.Now()) }
 	}

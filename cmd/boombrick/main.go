@@ -257,6 +257,10 @@ func run(started time.Time) error {
 		}
 	})
 	defer closePlayer(p, log)
+	// The equaliser follows the output in use, asking BlueZ through the status
+	// bar's reader; it stops before the player.
+	eqc := newEqualiser(prefs, prof, bt, p)
+	defer eqc.Close()
 
 	// A background player gives the music back before the saved queue is
 	// read; neither must hold up the first frame. Every later release keeps
@@ -423,6 +427,7 @@ func run(started time.Time) error {
 		Importer:      im,
 		Hold:          dl.SetHeld,
 		ImportOn:      im.SetEnabled,
+		Equaliser:     eqc,
 		Background: func() error {
 			exe, err := os.Executable()
 			if err != nil {

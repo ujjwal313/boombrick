@@ -73,9 +73,15 @@ func runBackground() error {
 	defer prefs.Close()
 	sp := newHelper(dir, paths, log, logFile)
 	defer sp.Close()
+	// The equaliser follows the output here too: headphones plugged in while
+	// Boombrick is left get their own curve.
+	bt := platform.NewBluetooth("/sys")
+	defer bt.Close()
 	p := newPlayer(db.DB, prefs, sp, radio.NewClient(netx.NewClient(), net.DefaultResolver), online, log,
 		func(n player.Notice) { log.Info("streaming", "notice", int(n.Kind)) })
 	defer closePlayer(p, log)
+	eqc := newEqualiser(prefs, prof, bt, p)
+	defer eqc.Close()
 
 	snap, ok, err := resume.Load(db.DB)
 	if err != nil {

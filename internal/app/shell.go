@@ -215,6 +215,19 @@ func (s *shell) openOverlay(i int, now time.Time) {
 	s.shown.To(1, now, anim.Push, anim.EaseOutCubic)
 }
 
+// showOverlay shows overlay i again as it was left, without opening it
+// afresh. A screen that wants to hear of it is told it has returned.
+func (s *shell) showOverlay(i int, now time.Time) {
+	if s.showing < 0 {
+		s.shown.Set(0)
+	}
+	s.open, s.showing = i, i
+	if r, ok := s.overlays[i].screen.(screens.Returner); ok {
+		r.Returned()
+	}
+	s.shown.To(1, now, anim.Push, anim.EaseOutCubic)
+}
+
 func (s *shell) closeOverlay(now time.Time) {
 	s.open = -1
 	s.shown.To(0, now, anim.Push, anim.EaseOutCubic)

@@ -53,6 +53,12 @@ type Opener interface {
 	Opened()
 }
 
+// Returner is a screen that wants to know when it is shown again, as another
+// overlay closes back onto it, without being opened afresh.
+type Returner interface {
+	Returned()
+}
+
 // Ticking is a screen that shows a time moving on by itself, as the sleep
 // timer's time left, even with no music playing. Due reports when what it
 // shows next changes after t, so a frame is drawn then.

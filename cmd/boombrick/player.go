@@ -12,6 +12,7 @@ import (
 	"github.com/ujjwal313/boombrick/internal/audio"
 	"github.com/ujjwal313/boombrick/internal/audio/alsa"
 	"github.com/ujjwal313/boombrick/internal/audio/decode"
+	"github.com/ujjwal313/boombrick/internal/eq"
 	"github.com/ujjwal313/boombrick/internal/library"
 	"github.com/ujjwal313/boombrick/internal/platform"
 	"github.com/ujjwal313/boombrick/internal/player"
@@ -80,6 +81,14 @@ func newPlayer(db *sql.DB, prefs *settings.Settings, sp *spotify.Helper, rc *rad
 		func() bool { return prefs.Bool(settings.RadioOn) },
 		func() bool { return prefs.Bool(settings.PreferDownloaded) }))
 	return p
+}
+
+// newEqualiser keeps p on the equaliser curve of the output in use: Bluetooth
+// as bt finds it, the headphone jack where prof's firmware says, or else the
+// speaker. Both modes use it; it closes before the player and bt.
+func newEqualiser(prefs *settings.Settings, prof platform.Profile, bt *platform.Bluetooth, p *player.Player) *eq.Control {
+	outs := platform.NewOutputs(bt.Connected, prof.VolumeSettings())
+	return eq.NewControl(prefs, outs.Current, p.SetEQ)
 }
 
 // closePlayer closes p as the program ends. A sound card stuck in a call is
