@@ -62,6 +62,42 @@ type Track struct {
 	ISRC        string   `json:"isrc,omitempty"`
 }
 
+// Results is what a search found: up to 20 songs, Spotify's best first,
+// then the albums and the artists of those songs, in the order they first
+// appear among them.
+type Results struct {
+	Tracks  []Track  `json:"tracks"`
+	Albums  []Album  `json:"albums"`
+	Artists []Artist `json:"artists"`
+}
+
+// Album is an album, single or EP, as a search finds it or an artist's page
+// lists it. Its songs are the Tracks of its URI.
+type Album struct {
+	URI    string `json:"uri"`
+	Name   string `json:"name"`
+	Artist string `json:"artist,omitempty"`
+	Year   int    `json:"year,omitempty"`
+	Type   string `json:"type,omitempty"` // "Album", "Single", "EP" or "Compilation"
+	Cover  string `json:"cover,omitempty"`
+}
+
+// Artist is an artist a search found.
+type Artist struct {
+	URI   string `json:"uri"`
+	Name  string `json:"name"`
+	Photo string `json:"photo,omitempty"`
+}
+
+// ArtistPage is an artist with their most played songs where the account
+// is, and their releases, newest first.
+type ArtistPage struct {
+	Artist
+	Top     []Track `json:"top"`
+	Albums  []Album `json:"albums"`
+	Singles []Album `json:"singles"` // singles and EPs
+}
+
 // LikedURI names Liked Songs, for Tracks.
 const LikedURI = "spotify:collection:tracks"
 

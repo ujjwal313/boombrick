@@ -345,30 +345,9 @@ func (s *Librespot) Tracks(ctx context.Context, uri string) ([]spotify.Track, er
 			}
 		}
 	}
-	meta := make(map[string]*metadatapb.Track, len(uris))
-	for batch := range slices.Chunk(uris, metaBatch) {
-		req := &extmetadatapb.BatchedEntityRequest{}
-		for _, u := range batch {
-			req.EntityRequest = append(req.EntityRequest, &extmetadatapb.EntityRequest{
-				EntityUri: u,
-				Query:     []*extmetadatapb.ExtensionQuery{{ExtensionKind: extmetadatapb.ExtensionKind_TRACK_V4}},
-			})
-		}
-		resp, err := sp.ExtendedMetadata(ctx, req)
-		if err != nil {
-			return nil, classify(err)
-		}
-		for _, item := range resp.GetExtendedMetadata() {
-			for _, d := range item.GetExtensionData() {
-				if d.GetHeader().GetStatusCode() != 200 || d.GetExtensionData() == nil {
-					continue
-				}
-				var t metadatapb.Track
-				if d.GetExtensionData().UnmarshalTo(&t) == nil {
-					meta[d.GetEntityUri()] = &t
-				}
-			}
-		}
+	meta, err := metadata[metadatapb.Track](ctx, sp, uris, extmetadatapb.ExtensionKind_TRACK_V4)
+	if err != nil {
+		return nil, classify(err)
 	}
 	out := make([]spotify.Track, 0, len(uris))
 	for _, u := range uris {

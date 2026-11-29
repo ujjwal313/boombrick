@@ -26,6 +26,11 @@ type Session interface {
 	Playlists(ctx context.Context) ([]spotify.Playlist, error)
 	// Tracks lists a playlist's tracks, or Liked Songs' (spotify.LikedURI).
 	Tracks(ctx context.Context, uri string) ([]spotify.Track, error)
+	// Search finds songs matching q, and the albums and artists of those
+	// songs.
+	Search(ctx context.Context, q string) (spotify.Results, error)
+	// Artist is the page of the artist at uri.
+	Artist(ctx context.Context, uri string) (spotify.ArtistPage, error)
 	// Stream opens a track, decoded, from ms; levelled with Spotify's own
 	// loudness data if level is set.
 	Stream(ctx context.Context, id string, ms int64, kbps int, level bool) (Stream, error)
@@ -75,6 +80,14 @@ func Handler(s Session, log *slog.Logger) http.Handler {
 	mux.HandleFunc("GET /tracks", func(w http.ResponseWriter, r *http.Request) {
 		ts, err := s.Tracks(r.Context(), r.URL.Query().Get("uri"))
 		reply(w, ts, err)
+	})
+	mux.HandleFunc("GET /search", func(w http.ResponseWriter, r *http.Request) {
+		res, err := s.Search(r.Context(), r.URL.Query().Get("q"))
+		reply(w, res, err)
+	})
+	mux.HandleFunc("GET /artist", func(w http.ResponseWriter, r *http.Request) {
+		pg, err := s.Artist(r.Context(), r.URL.Query().Get("uri"))
+		reply(w, pg, err)
 	})
 	mux.HandleFunc("GET /stream/{id}", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()

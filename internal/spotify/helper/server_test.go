@@ -24,13 +24,16 @@ type fake struct {
 	playlists []spotify.Playlist
 	tracks    map[string][]spotify.Track
 	stream    *fakeStream
+	results   spotify.Results
+	page      spotify.ArtistPage
 	err       error // every call's answer, when set
 
 	asked struct {
-		id    string
-		ms    int64
-		kbps  int
-		level bool
+		q, uri string
+		id     string
+		ms     int64
+		kbps   int
+		level  bool
 	}
 }
 
@@ -44,6 +47,14 @@ func (f *fake) Playlists(context.Context) ([]spotify.Playlist, error) {
 }
 func (f *fake) Tracks(_ context.Context, uri string) ([]spotify.Track, error) {
 	return f.tracks[uri], f.err
+}
+func (f *fake) Search(_ context.Context, q string) (spotify.Results, error) {
+	f.asked.q = q
+	return f.results, f.err
+}
+func (f *fake) Artist(_ context.Context, uri string) (spotify.ArtistPage, error) {
+	f.asked.uri = uri
+	return f.page, f.err
 }
 func (f *fake) Stream(_ context.Context, id string, ms int64, kbps int, level bool) (Stream, error) {
 	f.asked.id, f.asked.ms, f.asked.kbps, f.asked.level = id, ms, kbps, level
@@ -128,6 +139,27 @@ func TestStatusAndLists(t *testing.T) {
 	resp.Body.Close()
 	if l.Code != "ABCD" {
 		t.Fatalf("login %+v", l)
+	}
+}
+
+func TestSearchAndArtistRoutes(t *testing.T) {
+	f := &fake{
+		results: spotify.Results{Tracks: []spotify.Track{{ID: "4uLU6hMCjMI75M1A2tKUQC", Title: "Tum Hi Ho"}},
+			Albums:  []spotify.Album{{URI: "spotify:album:1", Name: "Aashiqui 2", Year: 2013, Type: "Album"}},
+			Artists: []spotify.Artist{{URI: "spotify:artist:1", Name: "Arijit Singh", Photo: "https://i.scdn.co/image/ab"}}},
+		page: spotify.ArtistPage{Artist: spotify.Artist{URI: "spotify:artist:1", Name: "Arijit Singh"},
+			Singles: []spotify.Album{{URI: "spotify:album:2", Name: "Sitaare", Type: "Single", Year: 2025}}},
+	}
+	srv := serve(t, f)
+	var r spotify.Results
+	getJSON(t, srv.URL+"/search?q=tum+hi+ho", &r)
+	if !reflect.DeepEqual(r, f.results) || f.asked.q != "tum hi ho" {
+		t.Fatalf("search for %q: %+v", f.asked.q, r)
+	}
+	var pg spotify.ArtistPage
+	getJSON(t, srv.URL+"/artist?uri=spotify:artist:1", &pg)
+	if !reflect.DeepEqual(pg, f.page) || f.asked.uri != "spotify:artist:1" {
+		t.Fatalf("artist %q: %+v", f.asked.uri, pg)
 	}
 }
 
