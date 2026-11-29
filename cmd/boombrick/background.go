@@ -17,6 +17,7 @@ import (
 	"github.com/ujjwal313/boombrick/internal/netx"
 	"github.com/ujjwal313/boombrick/internal/perf"
 	"github.com/ujjwal313/boombrick/internal/platform"
+	"github.com/ujjwal313/boombrick/internal/platform/headset"
 	"github.com/ujjwal313/boombrick/internal/player"
 	"github.com/ujjwal313/boombrick/internal/radio"
 	"github.com/ujjwal313/boombrick/internal/resume"
@@ -95,6 +96,15 @@ func runBackground() error {
 		log.Info("the saved queue can't be played")
 		return nil
 	}
+	// The headphones' buttons work here too, from once Run has started the
+	// music, and Run waits after a pause from them. They stop before the
+	// player.
+	var hs *headset.Controls
+	defer func() {
+		if hs != nil {
+			hs.Close()
+		}
+	}()
 	h, err := resume.LoadHandover(db.DB)
 	if err != nil {
 		return err
@@ -102,7 +112,7 @@ func runBackground() error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
 	saver := resume.NewSaver(db.DB)
-	err = background.Run(ctx, background.Options{
+	opts := background.Options{
 		Player:     p,
 		Save:       saver.Save,
 		Handover:   func(h resume.Handover) error { return resume.SaveHandover(db.DB, h) },
@@ -114,7 +124,19 @@ func runBackground() error {
 		SaveEvery:  5 * time.Second,
 		StallLimit: 2 * time.Minute,
 		SoundUsers: func() []string { return platform.SoundUsers("/proc") },
-	})
+	}
+	// Off a device the host's Bluetooth is left to the host.
+	if paths.OnDevice {
+		opts.Begun = func() {
+			hs = headset.Start(p, headset.Options{Sys: "/sys", Input: "/dev/input", Log: log})
+		}
+		// Taken back, the headphones let go before Run reads the player and
+		// fades it out, so a press can't change what it hands back.
+		opts.Ending = func() { hs.Close() }
+		opts.HeadsetPaused = func() time.Time { return hs.Paused() }
+		opts.HeadsetHold = func(f func()) { hs.Hold(f) }
+	}
+	err = background.Run(ctx, opts)
 	log.Info("background play ended", "err", err)
 	return err
 }

@@ -31,6 +31,7 @@ import (
 	"github.com/ujjwal313/boombrick/internal/netx"
 	"github.com/ujjwal313/boombrick/internal/perf"
 	"github.com/ujjwal313/boombrick/internal/platform"
+	"github.com/ujjwal313/boombrick/internal/platform/headset"
 	"github.com/ujjwal313/boombrick/internal/player"
 	"github.com/ujjwal313/boombrick/internal/radio"
 	"github.com/ujjwal313/boombrick/internal/release"
@@ -261,6 +262,17 @@ func run(started time.Time) error {
 	// bar's reader; it stops before the player.
 	eqc := newEqualiser(prefs, prof, bt, p)
 	defer eqc.Close()
+	// Bluetooth headphones' buttons drive the player while this process has
+	// the music: once a background player has given it back, and not while it
+	// is handed over. They stop before the player. Off a device the host's
+	// Bluetooth is left to the host.
+	hp := &headphones{}
+	if paths.OnDevice {
+		hp.start = func() closer {
+			return headset.Start(p, headset.Options{Sys: "/sys", Input: "/dev/input", Log: log})
+		}
+	}
+	defer hp.end()
 
 	// A background player gives the music back before the saved queue is
 	// read; neither must hold up the first frame. Every later release keeps
@@ -269,11 +281,14 @@ func run(started time.Time) error {
 	restored := make(chan struct{})
 	go func() {
 		defer close(restored)
-		background.TakeBack(prof.PlayerLock(), 5*time.Second, p, background.Store{
+		gone := background.TakeBack(prof.PlayerLock(), 5*time.Second, p, background.Store{
 			Load:         func() (player.Snapshot, bool, error) { return resume.Load(db.DB) },
 			LoadHandover: func() (resume.Handover, error) { return resume.LoadHandover(db.DB) },
 			SaveHandover: func(h resume.Handover) error { return resume.SaveHandover(db.DB, h) },
 		}, log)
+		if gone {
+			hp.allow() // the headphones are this player's now; not while one that wouldn't stop has them
+		}
 		// A background player stopping by itself just as it was taken back can
 		// remove the file the launcher has just written.
 		if f := prof.StayAwake(); f != "" {
@@ -433,10 +448,17 @@ func run(started time.Time) error {
 			if err != nil {
 				return err
 			}
-			return gate.handOver(func() error {
+			// While the music is handed over, the headphones drive neither
+			// player: this one, let go of, would start again.
+			hp.handOver()
+			err = gate.handOver(func() error {
 				return background.HandOver(p, gate.now, func(h resume.Handover) error { return resume.SaveHandover(db.DB, h) },
 					exe, os.Environ(), handOverWait(p.State()))
 			})
+			if err != nil {
+				hp.handedBack()
+			}
+			return err
 		},
 	}
 	if volume != nil {
