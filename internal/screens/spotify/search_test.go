@@ -89,6 +89,33 @@ func TestSearchShowsTheTopSongs(t *testing.T) {
 	}
 }
 
+// A new answer under the keyboard puts Y on its first song, whatever row the
+// last answer was left on; emptying the field drops the search waiting.
+func TestSearchNewAnswerStartsAtTheTop(t *testing.T) {
+	src := searching()
+	src.results["abba"] = spotify.Results{Tracks: songsRH[:2]}
+	s := NewSearch(&Env{Nav: &fakeNav{}, Src: src, Player: &fakePlayer{}})
+	s.query = "radiohead"
+	render(t, s)
+	s.Handle(press(input.Y), t0)
+	for range 3 {
+		s.Handle(press(input.Down), t0)
+	}
+	s.Handle(press(input.B), t0) // back to the keyboard
+	s.query = "abba"
+	render(t, s)
+	s.Handle(press(input.Y), t0)
+	if f := s.list.Focus(); f != 0 {
+		t.Fatalf("Y on a new answer landed on row %d", f)
+	}
+	s.Handle(press(input.B), t0)
+	s.query = ""
+	render(t, s)
+	if got := src.searched[len(src.searched)-1]; got != "" {
+		t.Fatalf("emptying the field last asked for %q, not the empty search that drops the waiting one", got)
+	}
+}
+
 // Before anything is typed, while searching, after a failure and offline,
 // the right column says so; B with nothing typed goes back to the tab.
 func TestSearchStates(t *testing.T) {

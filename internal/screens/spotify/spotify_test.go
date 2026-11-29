@@ -186,6 +186,22 @@ func TestTabOpensLikedSongsAndPlaylists(t *testing.T) {
 	}
 }
 
+// While the tab says "Loading…", before the first status, A and X open
+// nothing: the account may yet turn out to be signed out.
+func TestLoadingTabOpensNothing(t *testing.T) {
+	nav := &fakeNav{}
+	tab := NewTab(&Env{Nav: nav, Src: &fakeSource{}, Player: &fakePlayer{}})
+	render(t, tab)
+	for _, b := range []input.Button{input.A, input.X, input.Y} {
+		if tab.Handle(press(b), t0) {
+			t.Errorf("%v while loading was taken", b)
+		}
+	}
+	if len(nav.pushed) != 0 {
+		t.Fatalf("pushed %T while loading", nav.pushed[0])
+	}
+}
+
 // A library that can't be had says why, and X asks again.
 func TestTabSaysWhyThereAreNoPlaylists(t *testing.T) {
 	src := &fakeSource{status: ready, listErr: spotify.ErrOffline}

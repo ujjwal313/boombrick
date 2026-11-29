@@ -297,7 +297,9 @@ func (pg *ArtistPage) Draw(u *ui.Context) {
 	u.PushClip(screens.Below(screens.ContentTop))
 	pg.drawHeader(u, top)
 	for _, h := range pg.heads {
-		if y := top + h.y; y < screens.ContentBot && y+u.LineHeight(text.Heading) > screens.ContentTop {
+		// A heading partly under the tab row is left out, as the header's
+		// lines are.
+		if y := top + h.y; y < screens.ContentBot && y >= screens.ContentTop {
 			u.Text(h.title, text.Heading, screens.Side, y, theme.Paper)
 		}
 	}
@@ -321,7 +323,9 @@ func (pg *ArtistPage) Draw(u *ui.Context) {
 	widgets.HintBar(u, pg.barHints())
 }
 
-// drawHeader draws the photo, round, with the name over "Artist" beside it.
+// drawHeader draws the photo, round, with the name over "Artist" beside it. A
+// line of text partly under the tab row is left out, so no stray ascender or
+// descender shows beneath it.
 func (pg *ArtistPage) drawHeader(u *ui.Context, top float32) {
 	y := top + screens.Pad
 	if y+photoSize < screens.ContentTop {
@@ -332,8 +336,12 @@ func (pg *ArtistPage) drawHeader(u *ui.Context, top float32) {
 	w := theme.ScreenW - screens.Side - x
 	th := u.LineHeight(text.Heading) + u.LineHeight(text.Meta)
 	ty := y + (photoSize-th)/2
-	u.Text(u.Fit(pg.a.Name, text.Heading, w), text.Heading, x, ty, theme.Paper)
-	u.Text("Artist", text.Meta, x, ty+u.LineHeight(text.Heading), theme.Ink3)
+	if ty >= screens.ContentTop {
+		u.Text(u.Fit(pg.a.Name, text.Heading, w), text.Heading, x, ty, theme.Paper)
+	}
+	if ty += u.LineHeight(text.Heading); ty >= screens.ContentTop {
+		u.Text("Artist", text.Meta, x, ty, theme.Ink3)
+	}
 }
 
 // drawSlots draws the songs and cards in view, the focused one last, so its

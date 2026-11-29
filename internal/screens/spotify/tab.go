@@ -170,6 +170,8 @@ func (t *Tab) Handle(ev input.Event, now time.Time) bool {
 		return false
 	case t.offline:
 		return ev.Kind == input.Press && ev.Button == input.A && screens.OpenDownloads(t.e.Nav)
+	case t.st.State == "":
+		return false // "Loading…": nothing to open or search until the status comes
 	}
 	if ev.Kind == input.Press {
 		switch ev.Button {

@@ -69,8 +69,12 @@ type Search struct {
 
 // NewSearch returns the typing screen, with focus on the keyboard's "a".
 func NewSearch(e *Env) *Search {
-	return &Search{e: e, kb: widgets.NewKeyboard(),
-		list: views.Grid{Cols: 1, CellW: topW, CellH: topRowH, Pad: screens.Pad, ViewH: screens.ContentBot - topList}}
+	return &Search{e: e, kb: widgets.NewKeyboard(), list: topGrid()}
+}
+
+// topGrid is the top results' column, focus on its first row.
+func topGrid() views.Grid {
+	return views.Grid{Cols: 1, CellW: topW, CellH: topRowH, Pad: screens.Pad, ViewH: screens.ContentBot - topList}
 }
 
 // Handle types, deletes and searches on the keyboard, and plays, queues and
@@ -218,6 +222,9 @@ func (s *Search) Animating(now time.Time) bool {
 func (s *Search) refresh(now time.Time) {
 	q := strings.TrimSpace(s.query)
 	if q == "" {
+		if s.askedFor != "" {
+			s.e.Src.Search("") // drops the search waiting for typing to pause
+		}
 		s.askedFor, s.done, s.err = "", false, nil
 		s.show(nil, "")
 		return
@@ -258,6 +265,12 @@ func (s *Search) show(ts []spotify.Track, q string) {
 		if s.e.Import != nil {
 			s.rows[i].Trail = copyCircle
 		}
+	}
+	if !s.onResults {
+		// A new answer under the keyboard: Y goes to its first song, not the
+		// row the last answer was left on. One coming while the songs have
+		// focus keeps the place.
+		s.list = topGrid()
 	}
 	s.list.SetCount(len(s.rows))
 	switch {
