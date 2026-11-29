@@ -36,6 +36,10 @@ type fakeSource struct {
 	have      bool
 	listErr   error
 	tracks    map[string][]spotify.Track
+	results   map[string]spotify.Results // by query
+	pages     map[string]spotify.ArtistPage
+	findErr   error // every search's and artist's answer, when set
+	searched  []string
 	logins    int
 	loginErr  error
 	retries   int
@@ -50,6 +54,15 @@ func (s *fakeSource) Playlists() ([]spotify.Playlist, bool, error) {
 func (s *fakeSource) Tracks(uri string) ([]spotify.Track, bool, error) {
 	ts, ok := s.tracks[uri]
 	return ts, ok, s.listErr
+}
+func (s *fakeSource) Search(q string) (spotify.Results, bool, error) {
+	s.searched = append(s.searched, q)
+	r, ok := s.results[q]
+	return r, ok, s.findErr
+}
+func (s *fakeSource) Artist(uri string) (spotify.ArtistPage, bool, error) {
+	pg, ok := s.pages[uri]
+	return pg, ok, s.findErr
 }
 func (s *fakeSource) Retry()          { s.retries++ }
 func (s *fakeSource) Login()          { s.logins++ }

@@ -23,6 +23,10 @@ type Source interface {
 	Status() (spotify.Status, error)
 	Playlists() ([]spotify.Playlist, bool, error)
 	Tracks(uri string) ([]spotify.Track, bool, error)
+	// Search is what Spotify found for q, sent once typing pauses; Artist is
+	// an artist's page. Both answer as Tracks does.
+	Search(q string) (spotify.Results, bool, error)
+	Artist(uri string) (spotify.ArtistPage, bool, error)
 	Retry()
 	Login()
 	// LoginErr is why the last sign-in failed, until the next one starts.

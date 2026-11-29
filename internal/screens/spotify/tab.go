@@ -36,9 +36,9 @@ var (
 
 // The tab's hints, kept so that no frame builds them.
 var (
-	libraryHints   = []widgets.Hint{{Key: "A", Label: "Open"}, tabsHint}
+	libraryHints   = []widgets.Hint{{Key: "A", Label: "Open"}, searchHint, tabsHint}
 	retryListHints = []widgets.Hint{{Key: "A", Label: "Open"}, {Key: "X", Label: "Retry"}, tabsHint}
-	importHints    = []widgets.Hint{{Key: "A", Label: "Open"}, {Key: "Y", Label: "Import"}, tabsHint}
+	importHints    = []widgets.Hint{{Key: "A", Label: "Open"}, searchHint, {Key: "Y", Label: "Import"}, tabsHint}
 	signInHints    = []widgets.Hint{{Key: "A", Label: "Sign in"}, tabsHint}
 	failedHints    = []widgets.Hint{retryHint, tabsHint}
 	offlineHints   = []widgets.Hint{{Key: "A", Label: "Open Downloads"}, tabsHint}
@@ -149,7 +149,8 @@ func (t *Tab) ask() {
 }
 
 // Handle opens the focused row's page with A, or the sign-in when signed
-// out; X asks again for a library that failed, and Y starts an import.
+// out; X opens search, or asks again for a library that failed, and Y starts
+// an import.
 func (t *Tab) Handle(ev input.Event, now time.Time) bool {
 	if ev.Kind == input.Release {
 		return false
@@ -182,9 +183,10 @@ func (t *Tab) Handle(ev input.Event, now time.Time) bool {
 		case input.X:
 			if t.listFailed {
 				t.retry()
-				return true
+			} else {
+				t.e.Nav.Push(NewSearch(t.e))
 			}
-			return false
+			return true
 		case input.Y:
 			if !t.e.CanImport() {
 				return false

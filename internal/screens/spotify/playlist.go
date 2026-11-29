@@ -2,10 +2,10 @@ package spotify
 
 import (
 	"math/rand/v2"
+	"strconv"
 	"strings"
 	"time"
 
-	"github.com/ujjwal313/boombrick/internal/media"
 	"github.com/ujjwal313/boombrick/internal/platform/input"
 	"github.com/ujjwal313/boombrick/internal/player"
 	"github.com/ujjwal313/boombrick/internal/screens"
@@ -27,9 +27,6 @@ const (
 	pillCount
 )
 
-// copyCircle is the size of the mark on a song with a file.
-const copyCircle = 40
-
 // The page's hints, kept so that no frame builds them; with importing, X
 // Import comes before Back.
 var (
@@ -50,7 +47,8 @@ var (
 type PlaylistPage struct {
 	e      *Env
 	pl     spotify.Playlist
-	who    string // the owner
+	who    string // the owner, or an album's artist and year
+	album  bool   // an album's page, opened from a search
 	art    widgets.ArtSpec
 	have   bool
 	err    error // why there are no songs yet
@@ -77,6 +75,19 @@ func NewLikedPage(e *Env) *PlaylistPage {
 	return newPage(e, liked(), "", screens.LikedArt)
 }
 
+// NewAlbumPage opens album a, found by a search or on an artist's page: its
+// cover, name, and artist and year in the left column, and its songs in
+// order. X imports it as a playlist is imported.
+func NewAlbumPage(e *Env, a spotify.Album) *PlaylistPage {
+	who := a.Artist
+	if a.Year > 0 {
+		who = strings.TrimPrefix(who+" · "+strconv.Itoa(a.Year), " · ")
+	}
+	pg := newPage(e, spotify.Playlist{URI: a.URI, Name: a.Name, Cover: a.Cover}, who, art(a.Name, a.Cover))
+	pg.album = true
+	return pg
+}
+
 func newPage(e *Env, pl spotify.Playlist, who string, a widgets.ArtSpec) *PlaylistPage {
 	pg := &PlaylistPage{e: e, pl: pl, who: who, art: a, hints: map[[2]int][]widgets.Hint{},
 		list: views.Grid{Cols: 1, CellW: theme.ScreenW - screens.Side - screens.PageListX, CellH: widgets.RowHeight,
@@ -97,23 +108,10 @@ func (pg *PlaylistPage) load() {
 		return
 	}
 	pg.have, pg.tracks, pg.queue = true, ts, Tracks(ts)
-	pg.arts = make([]widgets.ArtSpec, len(ts))
-	pg.rows = make([]widgets.Row, len(ts))
+	pg.rows, pg.arts = songRows(pg.e, ts)
 	var length time.Duration
-	for i, t := range ts {
-		pg.arts[i] = art(t.Album, t.Cover)
-		sub := strings.Join(t.Artists, ", ")
-		if t.Album != "" {
-			sub += " · " + t.Album
-		}
-		pg.rows[i] = widgets.Row{Art: &pg.arts[i], Title: t.Title, Subtitle: sub}
-		if pg.e.Import != nil {
-			pg.rows[i].Trail = copyCircle
-		}
-		if d := pg.queue[i].Duration; d > 0 {
-			pg.rows[i].Duration = screens.Clock(d)
-			length += d
-		}
+	for _, t := range pg.queue {
+		length += t.Duration
 	}
 	pg.count = screens.SongsAndTime(len(ts), length)
 	pg.list.SetCount(len(ts))
@@ -248,6 +246,8 @@ func (pg *PlaylistPage) Draw(u *ui.Context) {
 		s := "Loading…"
 		hints = waitHints
 		switch {
+		case pg.have && pg.album:
+			s = "This album has no songs."
 		case pg.have:
 			s = "This playlist has no songs."
 		case pg.err != nil:
@@ -301,27 +301,10 @@ func (pg *PlaylistPage) drawPills(u *ui.Context) {
 // without a file, which won't play, is faded.
 func (pg *PlaylistPage) drawSongs(u *ui.Context) {
 	playing := pg.e.Player.State().Track
-	online := pg.e.online()
 	u.PushClip(screens.GlowArea)
 	pg.list.Draw(u.Now, screens.PageListX, screens.ContentTop, func(i int, x, y, k float32) {
-		r := pg.rows[i]
-		id := pg.queue[i].SpotifyID
-		r.Playing = playing.Streamed() && playing.SpotifyID == id
 		box := gfx.Rect{X: x, Y: y, W: pg.list.CellW, H: widgets.RowHeight}
-		have := pg.e.has(id)
-		alpha := u.Alpha
-		if !online && !have {
-			u.Alpha *= 0.45
-		}
-		widgets.RowGlow(u, box, widgets.RowRadius, k)
-		u.PushClip(screens.Below(screens.ContentTop))
-		widgets.ListRow(u, r, box, k)
-		if have {
-			tb := widgets.TrailBox(box, copyCircle)
-			widgets.DownloadCircle(u, media.Saved, 1, copyCircle, tb.X, box.Y+(box.H-copyCircle)/2)
-		}
-		u.PopClip()
-		u.Alpha = alpha
+		drawSong(u, pg.e, pg.rows[i], pg.queue[i].SpotifyID, box, k, playing, screens.ContentTop)
 	})
 	u.PopClip()
 }
