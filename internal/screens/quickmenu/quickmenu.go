@@ -32,6 +32,10 @@ type Actions struct {
 	// Live reports whether a station plays, as the sleep timer then leaves out
 	// End of track and End of album. Without it none does.
 	Live func() bool
+	// OpenEqualiser opens the Equaliser page, and Equaliser is the preset in
+	// use, the row's value. Without OpenEqualiser the row never shows.
+	OpenEqualiser func()
+	Equaliser     func() string
 }
 
 // The rows, top to bottom.
@@ -39,15 +43,19 @@ const (
 	rowSleep = iota
 	rowScreen
 	rowBackground
+	rowEqualiser
 	rowSettings
 	rowQuit
 	rowCount
 )
 
-// Layout: the dialog's panel, padding 36 40, the title, then the rows.
+// Layout: the dialog's panel, padding 36 40, the title, then the rows. With
+// six rows they are compactRow high, so the panel stays the height five make
+// and its rows clear the hints.
 const (
-	padTop  = 36
-	padSide = 20 // the rows' own padding brings their text in to the title's 40
+	padTop     = 36
+	padSide    = 20 // the rows' own padding brings their text in to the title's 40
+	compactRow = 62
 )
 
 var title = text.Style{Face: text.OutfitSemiBold, Size: 42}
@@ -74,6 +82,7 @@ func New(act Actions) *Menu {
 		rowSleep:      {Icon: "moon", Label: "Sleep timer"},
 		rowScreen:     {Icon: "power", Label: "Screen off"},
 		rowBackground: {Icon: "music", Label: "Play in background"},
+		rowEqualiser:  {Icon: "eq", Label: "Equaliser", Chevron: true},
 		rowSettings:   {Icon: "settings", Label: "Settings", Chevron: true},
 		rowQuit:       {Icon: "logout", Label: "Quit Boombrick"},
 	}
@@ -81,6 +90,7 @@ func New(act Actions) *Menu {
 		rowSleep:      {{Key: "◀ ▶", Label: "Change"}, {Key: "B", Label: "Close"}},
 		rowScreen:     {{Key: "A", Label: "Turn off"}, {Key: "B", Label: "Close"}},
 		rowBackground: {{Key: "A", Label: "Play in background"}, {Key: "B", Label: "Close"}},
+		rowEqualiser:  {{Key: "A", Label: "Open"}, {Key: "B", Label: "Close"}},
 		rowSettings:   {{Key: "A", Label: "Open"}, {Key: "B", Label: "Close"}},
 		rowQuit:       {{Key: "A", Label: "Quit"}, {Key: "B", Label: "Close"}},
 	}
@@ -91,9 +101,15 @@ func New(act Actions) *Menu {
 func (m *Menu) Open(now time.Time) {
 	m.visible = m.visible[:0]
 	for r := range rowCount {
-		if r != rowBackground || m.act.PlayInBackground != nil && m.act.Playing != nil && m.act.Playing() {
+		switch {
+		case r == rowBackground && (m.act.PlayInBackground == nil || m.act.Playing == nil || !m.act.Playing()):
+		case r == rowEqualiser && m.act.OpenEqualiser == nil:
+		default:
 			m.visible = append(m.visible, r)
 		}
+	}
+	if m.act.Equaliser != nil {
+		m.rows[rowEqualiser].Value = m.act.Equaliser()
 	}
 	m.open, m.focus = true, rowSleep
 	for i := range m.k {
@@ -174,6 +190,9 @@ func (m *Menu) do(now time.Time) {
 	case rowBackground:
 		m.close(now)
 		m.act.PlayInBackground()
+	case rowEqualiser:
+		m.close(now)
+		m.act.OpenEqualiser()
 	case rowSettings:
 		m.close(now)
 		m.act.OpenSettings()
@@ -211,16 +230,16 @@ func (m *Menu) Draw(u *ui.Context) {
 		return
 	}
 	m.refresh(u.Now)
-	h := padTop + u.LineHeight(title) + 20 + float32(len(m.visible)*widgets.SettingHeight) + padTop
+	h, rowH := m.layout(u)
 	p := widgets.BeginPanel(u, h, shown)
 	box := p.Box
 	y := box.Y + padTop
 	u.Text("Quick menu", title, box.X+40, y, theme.Paper)
 	y += u.LineHeight(title) + 20
 	for n, i := range m.visible {
-		row := gfx.Rect{X: box.X + padSide, Y: y, W: box.W - 2*padSide, H: widgets.SettingHeight}
+		row := gfx.Rect{X: box.X + padSide, Y: y, W: box.W - 2*padSide, H: rowH}
 		widgets.DrawSetting(u, m.rows[i], row, float32(m.k[i].At(u.Now)), n == len(m.visible)-1)
-		y += widgets.SettingHeight
+		y += rowH
 	}
 	p.End(u)
 	if m.open {
@@ -228,6 +247,15 @@ func (m *Menu) Draw(u *ui.Context) {
 		u.Fill(gfx.Rect{Y: theme.ScreenH - widgets.HintsHeight, W: theme.ScreenW, H: widgets.HintsHeight}, theme.Ground)
 		widgets.HintBar(u, m.hints[m.focus])
 	}
+}
+
+// layout is the panel's height for the rows shown, and theirs.
+func (m *Menu) layout(u *ui.Context) (h, rowH float32) {
+	rowH = widgets.SettingHeight
+	if len(m.visible) > 5 {
+		rowH = compactRow
+	}
+	return padTop + u.LineHeight(title) + 20 + float32(len(m.visible))*rowH + padTop, rowH
 }
 
 // refresh writes the sleep row's value again when the timer, or the whole

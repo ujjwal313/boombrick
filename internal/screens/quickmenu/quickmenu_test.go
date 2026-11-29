@@ -25,6 +25,7 @@ type acts struct {
 	playing                bool
 	background             int
 	live                   bool
+	eq                     int
 }
 
 func (a *acts) actions() Actions {
@@ -37,6 +38,8 @@ func (a *acts) actions() Actions {
 		Playing:          func() bool { return a.playing },
 		PlayInBackground: func() { a.background++ },
 		Live:             func() bool { return a.live },
+		OpenEqualiser:    func() { a.eq++ },
+		Equaliser:        func() string { return "Bass" },
 	}
 }
 
@@ -63,6 +66,9 @@ func TestTheMenu(t *testing.T) {
 	uitest.Golden(t, "quick-menu", draw(t, m))
 	if got := m.rows[rowSleep].Value; got != "30 min · 18:22 left" {
 		t.Fatalf("sleep row says %q", got)
+	}
+	if got := m.rows[rowEqualiser].Value; got != "Bass" {
+		t.Fatalf("Equaliser row says %q", got)
 	}
 }
 
@@ -134,8 +140,8 @@ func TestMovingAndActing(t *testing.T) {
 	m.Handle(press(input.Down), t0)
 	m.Handle(press(input.Down), t0)
 	m.Handle(press(input.A), t0)
-	if a.settings != 1 || m.IsOpen() {
-		t.Fatalf("A on Settings: %d calls, open %v", a.settings, m.IsOpen())
+	if a.eq != 1 || m.IsOpen() {
+		t.Fatalf("A on Equaliser: %d calls, open %v", a.eq, m.IsOpen())
 	}
 
 	m.Open(t0)
@@ -143,8 +149,52 @@ func TestMovingAndActing(t *testing.T) {
 		m.Handle(press(input.Down), t0)
 	}
 	m.Handle(press(input.A), t0)
+	if a.settings != 1 || m.IsOpen() {
+		t.Fatalf("A on Settings: %d calls, open %v", a.settings, m.IsOpen())
+	}
+
+	m.Open(t0)
+	for range 4 {
+		m.Handle(press(input.Down), t0)
+	}
+	m.Handle(press(input.A), t0)
 	if a.q != 1 {
 		t.Fatal("A on Quit didn't quit")
+	}
+}
+
+// Without an Equaliser to open the row isn't there.
+func TestNoEqualiserNoRow(t *testing.T) {
+	act := (&acts{}).actions()
+	act.OpenEqualiser = nil
+	m := New(act)
+	m.Open(t0)
+	for range 3 {
+		m.Handle(press(input.Down), t0)
+	}
+	if m.focus != rowQuit || m.Handle(press(input.Down), t0) {
+		t.Fatalf("without the Equaliser, three Downs reached row %d", m.focus)
+	}
+}
+
+// With music playing six rows show; they are smaller, so the panel stays the
+// height five make and its rows clear the hints.
+func TestTheRowsClearTheHints(t *testing.T) {
+	u, _ := uitest.NewContext(t, theme.DeviceW, theme.DeviceH)
+	five := New((&acts{}).actions())
+	five.Open(t0)
+	six := New((&acts{playing: true}).actions())
+	six.Open(t0)
+	h5, row5 := five.layout(u)
+	h6, row6 := six.layout(u)
+	if len(five.visible) != 5 || len(six.visible) != 6 || row5 != widgets.SettingHeight || row6 != compactRow {
+		t.Fatalf("%d rows of %v and %d of %v", len(five.visible), row5, len(six.visible), row6)
+	}
+	if h6-h5 > 2 {
+		t.Errorf("six rows make the panel %.1f taller", h6-h5)
+	}
+	if last := (theme.ScreenH+h6)/2 - padTop; last > theme.ScreenH-widgets.HintsHeight {
+		t.Errorf("the last row ends at %.1f, under the hints at %.1f", last, theme.ScreenH-widgets.HintsHeight)
 	}
 }
 

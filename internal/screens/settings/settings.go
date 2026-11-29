@@ -44,6 +44,14 @@ type Space interface {
 	Cleared() (int64, bool)
 }
 
+// Equaliser is the Equaliser page, opened from its row and shown inside
+// Settings, as Storage is. *equaliser.Page is one.
+type Equaliser interface {
+	screens.Screen
+	Opened()
+	Preset() string
+}
+
 // Account is the Spotify account as Settings shows it. *spotify.Library is
 // one.
 type Account interface {
@@ -74,6 +82,7 @@ type Options struct {
 	// its rows and cards with it.
 	Integrations []Integration
 	Switched     func(key string, on bool)
+	Equaliser    Equaliser // nil: no Equaliser row
 }
 
 // What focus moves between, top to bottom: the rows, then the cards' pills.
@@ -85,6 +94,7 @@ const (
 	rowStorage
 	rowSleep
 	rowLevelling
+	rowEqualiser
 	rowCount
 	pillTool    = rowCount     // the Downloader card's pill
 	pillApp     = rowCount + 1 // the Boombrick card's
@@ -133,6 +143,7 @@ type Screen struct {
 	opts         Options
 	storage      *storagePage      // non-nil while the Storage page is shown
 	integrations *integrationsPage // and the Integrations page
+	eq           bool              // the Equaliser page is shown
 	dialog       *confirm          // Update ready, while it is open
 	focus        int
 	k            [itemCount]anim.Value
@@ -175,6 +186,7 @@ func New(opts Options) *Screen {
 		rowStorage:      {Icon: "sd", Label: "Storage", Chevron: true},
 		rowSleep:        {Icon: "moon", Label: "Sleep timer"},
 		rowLevelling:    {Icon: "sliders", Label: "Volume levelling"},
+		rowEqualiser:    {Icon: "eq", Label: "Equaliser", Chevron: true},
 	}
 	for _, m := range player.SleepModes {
 		s.sleeps = append(s.sleeps, choice{label: screens.SleepLabel(m)})
@@ -195,10 +207,14 @@ func (s *Screen) Opened() {
 	}
 }
 
+// Returned reads the settings again when another overlay closes back onto
+// this one, leaving the page, focus and expanded row as they were.
+func (s *Screen) Returned() { s.readPrefs() }
+
 // reset puts the screen on the main page, focus on the first row shown,
 // nothing expanded.
 func (s *Screen) reset() {
-	s.storage, s.integrations, s.open, s.focus = nil, nil, -1, 0
+	s.storage, s.integrations, s.eq, s.open, s.focus = nil, nil, false, -1, 0
 	for !s.shown(s.focus) {
 		s.focus++
 	}
@@ -219,6 +235,9 @@ func (s *Screen) readPrefs() {
 	s.rows[rowQuality].Value = qualities[s.quality].label
 	s.rows[rowLevelling].Value = onOff(s.opts.Prefs.Bool(keys.VolumeLevelling))
 	s.rows[rowPrefer].Value = onOff(s.opts.Prefs.Bool(keys.PreferDownloaded))
+	if s.opts.Equaliser != nil {
+		s.rows[rowEqualiser].Value = s.opts.Equaliser.Preset()
+	}
 	for _, k := range []string{keys.SpotifyOn, keys.YouTubeOn} {
 		s.switches[k] = s.opts.Prefs.Bool(k)
 	}
@@ -243,6 +262,8 @@ func (s *Screen) shown(item int) bool {
 		return s.on(keys.YouTubeOn)
 	case rowStorage:
 		return s.opts.Space != nil
+	case rowEqualiser:
+		return s.opts.Equaliser != nil
 	case pillTool:
 		return s.opts.Downloader != nil && s.on(keys.YouTubeOn)
 	case pillApp:
@@ -260,6 +281,9 @@ func (s *Screen) ShowsDownloads() bool { return s.opts.Downloader != nil }
 // Handle moves between the rows and pills, changes them with A and the
 // D-pad, and passes to the Storage page or the dialog while one is shown.
 func (s *Screen) Handle(ev input.Event, now time.Time) bool {
+	if s.eq {
+		return s.opts.Equaliser.Handle(ev, now)
+	}
 	if s.integrations != nil {
 		return s.integrations.handle(s, ev, now)
 	}
@@ -326,6 +350,9 @@ func (s *Screen) act(now time.Time) bool {
 		s.integrations = newIntegrationsPage(s)
 	case rowStorage:
 		s.storage = newStoragePage(s.opts.Space, now)
+	case rowEqualiser:
+		s.eq = true
+		s.opts.Equaliser.Opened()
 	case rowLevelling:
 		on := !s.opts.Prefs.Bool(keys.VolumeLevelling)
 		s.opts.Prefs.SetBool(keys.VolumeLevelling, on)
@@ -414,9 +441,14 @@ func (s *Screen) sleepIndex() int {
 }
 
 // Back folds an expanded setting, closes a dialog (Later, for Update ready),
-// or leaves the Storage or Integrations page, before B closes Settings.
+// or leaves the Storage, Integrations or Equaliser page, before B closes
+// Settings.
 func (s *Screen) Back() bool {
 	switch {
+	case s.eq:
+		s.eq = false
+		s.readPrefs() // the row shows the preset left on
+		return true
 	case s.integrations != nil:
 		s.integrations = nil
 		return true
@@ -442,6 +474,9 @@ func (s *Screen) Claims(b input.Button) bool {
 // Animating reports whether focus, the scroll, a dialog or the Storage page
 // is moving.
 func (s *Screen) Animating(now time.Time) bool {
+	if s.eq {
+		return s.opts.Equaliser.Animating(now)
+	}
 	if s.integrations != nil {
 		return s.integrations.animating(now)
 	}
@@ -462,7 +497,7 @@ func (s *Screen) Animating(now time.Time) bool {
 // Due is when the sleep timer's time left next changes after t, while its row
 // is shown.
 func (s *Screen) Due(t time.Time) (time.Time, bool) {
-	if s.storage != nil || s.integrations != nil {
+	if s.storage != nil || s.integrations != nil || s.eq {
 		return time.Time{}, false
 	}
 	return screens.SleepDue(s.opts.Player.Sleep(), t)
@@ -470,6 +505,10 @@ func (s *Screen) Due(t time.Time) (time.Time, bool) {
 
 // Draw renders the screen; Settings' focus is gold, whatever the accent.
 func (s *Screen) Draw(u *ui.Context) {
+	if s.eq {
+		s.opts.Equaliser.Draw(u)
+		return
+	}
 	acc := u.Accent
 	u.Accent = theme.Fallback()
 	defer func() { u.Accent = acc }()
@@ -742,7 +781,7 @@ func (s *Screen) hint() []widgets.Hint {
 	switch {
 	case k.open:
 		h = []widgets.Hint{{Key: "◀ ▶", Label: "Choose"}, {Key: "A", Label: "Done"}}
-	case k.item == rowStorage, k.item == rowIntegrations:
+	case k.item == rowStorage, k.item == rowIntegrations, k.item == rowEqualiser:
 		h = []widgets.Hint{{Key: "A", Label: "Open"}, {Key: "B", Label: "Back"}}
 	case k.item == rowLevelling, k.item == rowPrefer:
 		h = []widgets.Hint{{Key: "A", Label: "Switch"}, {Key: "B", Label: "Back"}}
