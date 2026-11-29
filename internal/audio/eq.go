@@ -56,8 +56,9 @@ func (q biquad) at(f float64) float64 {
 }
 
 // EQ is a curve made ready for the engine: its filters, and the factor the
-// signal is scaled by before them so that no boost clips. Build one per change
-// of curve and hand it to Engine.SetEQ; it is never changed after.
+// signal is scaled by before them so that no boost takes a steady tone past
+// full scale. Build one per change of curve and hand it to Engine.SetEQ; it is
+// never changed after.
 type EQ struct {
 	curve Curve
 	bands [len(Bands)]biquad
@@ -143,7 +144,9 @@ func (s *eqStage) process(buf []float32, want *EQ) {
 	// ones start on the next chunk: switched at once, they would boost before
 	// the gain had fallen, and clip.
 	target := -1.0
-	if want == nil && s.on != nil && s.on != flatEQ {
+	// Flat filters with no drain are a curve still waiting for its gain to come
+	// down: flat wanted before it started, they drain as a curve would.
+	if want == nil && s.on != nil && (s.on != flatEQ || s.drain == 0) {
 		s.on, s.drain = flatEQ, drainFrames // its pre-gain is 1: only a rise
 	} else if want != nil && want != s.on {
 		if s.on == nil {
@@ -213,19 +216,16 @@ func (s *eqStage) flush() {
 }
 
 // reset forgets the audio the stage has seen, for a new track or position: the
-// filters start from silence, so the old sound can't ring on into the new. A
-// curve that was draining is dropped; one that is running carries on, fresh.
-func (s *eqStage) reset() {
+// filters start from silence, so the old sound can't ring on into the new. They
+// start on want, the curve wanted now (nil skips the stage), and a drain is
+// dropped. From silence the pre-gain needn't ramp: starting it at 1 would run
+// the first chunk up to the full headroom too hot.
+func (s *eqStage) reset(want *EQ) {
 	s.state = [len(Bands)][2]filterState{}
 	s.last = [2][2]float64{}
-	s.pre = 1
-	if s.on == flatEQ {
-		s.on, s.drain = nil, 0
-	}
-	if s.on != nil {
-		// The filters start from silence, so the pre-gain needn't ramp: starting
-		// it at 1 would run the first chunk up to the full headroom too hot.
-		s.pre = s.on.pre
+	s.on, s.drain, s.pre = want, 0, 1
+	if want != nil {
+		s.pre = want.pre
 	}
 }
 

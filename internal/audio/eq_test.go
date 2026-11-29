@@ -219,7 +219,7 @@ func TestSwitchingNeverClips(t *testing.T) {
 	for name, q := range map[string]*EQ{"bass": bass, "rock": rock, "loudness": loud} {
 		s = eqStage{}
 		feed(&s, 0, repeat(q, 10)...)
-		s.reset()
+		s.reset(q)
 		if got := feed(&s, 10, repeat(q, 4)...); got > limit {
 			t.Errorf("seek under %s: loudest %.3f, want at most %.2f", name, got, limit)
 		} else {
@@ -238,6 +238,17 @@ func TestAFlatCurveDrainsThenIsSkipped(t *testing.T) {
 	run(&s, 100, 0.5, repeat(nil, drainFrames/chunk+1)...)
 	if s.on != nil {
 		t.Fatal("after draining the stage still runs")
+	}
+}
+
+// Two presses inside a chunk: a boosting curve wanted for one chunk only waits
+// behind flat filters for its gain, and those must drain, not run on.
+func TestACurveWantedForOneChunkStillDrains(t *testing.T) {
+	var s eqStage
+	run(&s, 100, 0.5, nil, NewEQ(Curve{6, 5, 4, 2}))
+	run(&s, 100, 0.5, repeat(nil, drainFrames/chunk+1)...)
+	if s.on != nil {
+		t.Fatal("flat wanted again, the stage still runs")
 	}
 }
 
@@ -293,7 +304,7 @@ func TestResetStopsTheOldSoundRingingOn(t *testing.T) {
 	for c := range 20 {
 		s.process(music(c*chunk, chunk), q)
 	}
-	s.reset()
+	s.reset(q)
 	for c := range 8 {
 		buf := make([]float32, 2*chunk)
 		s.process(buf, q)
@@ -301,14 +312,31 @@ func TestResetStopsTheOldSoundRingingOn(t *testing.T) {
 			t.Fatalf("chunk %d after reset: loudest %g, want silence", c, got)
 		}
 	}
-	// A drain in progress is ended, too.
+	// A drain in progress is ended, too: the curve wanted starts afresh.
 	for c := range 20 {
 		s.process(music(c*chunk, chunk), q)
 	}
 	s.process(make([]float32, 2*chunk), nil)
-	s.reset()
-	if s.on != nil {
-		t.Fatal("a drain survived the reset")
+	if s.on != flatEQ || s.drain == 0 {
+		t.Fatalf("switched to flat: on %p, drain %d; want a drain under way", s.on, s.drain)
+	}
+	s.reset(q)
+	if s.on != q || s.drain != 0 {
+		t.Fatalf("after the reset: on %p, drain %d; want the curve, no drain", s.on, s.drain)
+	}
+}
+
+// A curve chosen while nothing played, as at launch or after a hand-over,
+// starts at its own pre-gain with the next source, not ramping down from full
+// level through its first chunk.
+func TestACurveStartsAtItsOwnGainAfterAReset(t *testing.T) {
+	q := NewEQ(Curve{6, 5, 4, 2})
+	var s eqStage
+	s.reset(q)
+	buf := sine(1000, 0.5, 0, chunk) // Bass barely touches 1 kHz
+	s.process(buf, q)
+	if got, want := loudest(buf), 0.5*q.pre; got > 1.3*want {
+		t.Fatalf("first chunk after a reset: loudest %.3f, want about %.3f", got, want)
 	}
 }
 

@@ -390,9 +390,10 @@ func (e *Engine) loop() {
 			if cur != nil {
 				e.st.Frames, e.st.Rate = cur.Frames(), cur.SampleRate()
 			}
+			curve := e.eq
 			e.mu.Unlock()
 			rs.Reset()
-			eq.reset()
+			eq.reset(curve)
 			hist.clear()
 			// A source that ended has already left the device to play out;
 			// only an interrupted one is cut off. One handed over again is
@@ -405,12 +406,12 @@ func (e *Engine) loop() {
 			}
 			continue
 		case e.seek >= 0 && e.cur != nil:
-			cur, frame := e.cur, e.seek
+			cur, frame, curve := e.cur, e.seek, e.eq
 			e.seek, e.replay, e.back = -1, 0, 0
 			e.mu.Unlock()
 			err := cur.SeekFrame(frame)
 			rs.Reset()
-			eq.reset()
+			eq.reset(curve)
 			hist.clear()
 			e.drop()
 			if err == nil {
