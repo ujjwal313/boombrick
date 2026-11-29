@@ -34,7 +34,7 @@ func NewBluetooth(sys string) *Bluetooth { return &Bluetooth{sys: sys} }
 // Connected is the name of the connected Bluetooth audio device, or "" when
 // none is connected or BlueZ isn't there to ask.
 func (b *Bluetooth) Connected() string {
-	if !hasAdapter(b.sys) {
+	if !HasBluetooth(b.sys) {
 		return "" // nothing to connect with, as when Bluetooth is off
 	}
 	b.mu.Lock()
@@ -85,8 +85,9 @@ func replied(err error) bool {
 	return errors.As(err, &e)
 }
 
-// hasAdapter reports whether the sysfs tree at sys lists a Bluetooth adapter.
-func hasAdapter(sys string) bool {
+// HasBluetooth reports whether the sysfs tree at sys, normally "/sys", lists a
+// Bluetooth adapter: with Bluetooth off it lists none.
+func HasBluetooth(sys string) bool {
 	entries, _ := os.ReadDir(filepath.Join(sys, "class", "bluetooth"))
 	for _, e := range entries {
 		if strings.HasPrefix(e.Name(), "hci") {
