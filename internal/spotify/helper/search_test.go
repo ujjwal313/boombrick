@@ -59,6 +59,43 @@ func TestSearchURIs(t *testing.T) {
 	if got, err := searchURIs([]byte(`{"pages":[{}],"uri":"spotify:search:x"}`)); err != nil || len(got) != 0 {
 		t.Errorf("no songs on a page: %v, %v", got, err)
 	}
+	// Pages that only point to their songs can't be read here.
+	lazy, _ := json.Marshal(&connectpb.Context{Uri: "spotify:search:x", Pages: []*connectpb.ContextPage{{PageUrl: "hm://x"}}})
+	if got, err := searchURIs(lazy); err == nil {
+		t.Errorf("pages that only point to their songs read as no songs: %v", got)
+	}
+	// An empty page linking to a next one found nothing.
+	paged, _ := json.Marshal(&connectpb.Context{Uri: "spotify:search:x", Pages: []*connectpb.ContextPage{{NextPageUrl: "hm://x?page=2"}}})
+	if got, err := searchURIs(paged); err != nil || len(got) != 0 {
+		t.Errorf("an empty page with a next page: %v, %v", got, err)
+	}
+}
+
+// Songs found whose metadata all failed are an error, not an empty answer,
+// which would be kept as "No songs found" for ten minutes.
+func TestFoundWithoutMetadataFails(t *testing.T) {
+	creep := uriOf(librespot.SpotifyIdTypeTrack, 20)
+	if r, err := found([]string{creep}, map[string]*metadatapb.Track{}); err == nil {
+		t.Fatalf("no metadata read as an answer: %+v", r)
+	}
+	if r, err := found(nil, nil); err != nil || len(r.Tracks) != 0 {
+		t.Fatalf("no songs: %+v, %v", r, err)
+	}
+}
+
+// An artist's photo comes from their portrait group, or else their portrait,
+// in search answers as on their page.
+func TestArtistPhoto(t *testing.T) {
+	img := []*metadatapb.Image{{FileId: []byte{7}, Size: metadatapb.Image_LARGE.Enum()}}
+	if got := artistPhoto(&metadatapb.Artist{Portrait: img}); got != imageURL+"07" {
+		t.Fatalf("portrait only: %q", got)
+	}
+	if got := artistPhoto(&metadatapb.Artist{PortraitGroup: &metadatapb.ImageGroup{Image: img}}); got != imageURL+"07" {
+		t.Fatalf("portrait group: %q", got)
+	}
+	if got := artistPhoto(&metadatapb.Artist{}); got != "" {
+		t.Fatalf("no photo: %q", got)
+	}
 }
 
 // album is an album's metadata as it comes inside a track's, or on its own.
@@ -88,7 +125,10 @@ func TestFoundCollectsAlbumsAndArtists(t *testing.T) {
 		you:   {Name: proto.String("You"), Album: honey, Artist: []*metadatapb.Artist{rh}},
 	}
 	missing := uriOf(librespot.SpotifyIdTypeTrack, 23) // its metadata didn't come
-	r := found([]string{creep, missing, prove, you}, meta)
+	r, err := found([]string{creep, missing, prove, you}, meta)
+	if err != nil {
+		t.Fatal(err)
+	}
 	var titles []string
 	for _, tr := range r.Tracks {
 		titles = append(titles, tr.Title)

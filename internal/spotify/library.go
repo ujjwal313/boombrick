@@ -267,6 +267,8 @@ func (l *Library) forget() {
 	l.mu.Lock()
 	l.lists = map[string]*list{}
 	l.searchHold = time.Time{}
+	// The search waiting goes too: its timer may be set to wait out the hold.
+	l.wait("")
 	l.finds = map[string]*find{} // another account may find other songs, where it is
 	l.gen++
 	l.mu.Unlock()

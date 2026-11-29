@@ -171,6 +171,32 @@ func TestForgetDropsFinds(t *testing.T) {
 	}
 }
 
+// A refusal that lands after signing out is the old account's: it holds no
+// search of the next.
+func TestRefusalAfterForgetHoldsNothing(t *testing.T) {
+	c := &fakeClient{asked: map[string]int{}, hold: make(chan struct{}), err: &Throttled{Wait: 45 * time.Second}}
+	l, clk := library(t, c, openDB(t))
+	l.Search("a")
+	clk.advance(searchPause)
+	waitFor(t, "a sent", func() bool { return c.times("search:a") == 1 })
+	l.mu.Lock()
+	e := l.finds[searchPrefix+"a"]
+	l.mu.Unlock()
+	l.forget()
+	close(c.hold)
+	waitFor(t, "a's end", func() bool { l.mu.Lock(); defer l.mu.Unlock(); return !e.busy })
+	l.mu.Lock()
+	hold := l.searchHold
+	l.mu.Unlock()
+	if !hold.IsZero() {
+		t.Fatalf("the old account's refusal holds searches until %v", hold)
+	}
+	c.set(func() { c.err = nil })
+	l.Search("b")
+	clk.advance(searchPause)
+	searched(t, l, "b")
+}
+
 // Close stops the search waiting for typing to pause, and returns.
 func TestCloseStopsTheSearchWaiting(t *testing.T) {
 	c := &fakeClient{asked: map[string]int{}}

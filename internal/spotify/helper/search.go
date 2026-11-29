@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -31,8 +32,8 @@ const (
 	// releasesMax how many of their albums, and of their singles.
 	topMax      = 10
 	releasesMax = 50
-	// searchWait is how long a refused search waits when Spotify doesn't
-	// say.
+	// searchWait is how long a refused search, or a refused metadata batch,
+	// waits when Spotify doesn't say.
 	searchWait = 30 * time.Second
 	// photoWait is how long the artists' photos get; the songs don't wait
 	// longer for them.
@@ -61,7 +62,10 @@ func (s *Librespot) Search(ctx context.Context, q string) (spotify.Results, erro
 	if err != nil {
 		return spotify.Results{}, classify(err)
 	}
-	r := found(uris, meta)
+	r, err := found(uris, meta)
+	if err != nil {
+		return spotify.Results{}, err
+	}
 	// The photos tell the artists apart, but the songs are what was asked
 	// for: without the photos the answer stands.
 	ids := make([]string, len(r.Artists))
@@ -76,7 +80,7 @@ func (s *Librespot) Search(ctx context.Context, q string) (spotify.Results, erro
 	}
 	for i, a := range r.Artists {
 		if m := photos[a.URI]; m != nil {
-			r.Artists[i].Photo = cover(m.GetPortraitGroup().GetImage())
+			r.Artists[i].Photo = artistPhoto(m)
 		}
 	}
 	return r, nil
@@ -129,13 +133,24 @@ func searchURIs(body []byte) ([]string, error) {
 			}
 		}
 	}
+	// A page whose songs are kept elsewhere is an answer this can't read, not
+	// a search that found nothing. An empty page that only links to a next
+	// one is an empty search.
+	if len(uris) == 0 {
+		for _, p := range c.GetPages() {
+			if p.GetPageUrl() != "" {
+				return nil, fmt.Errorf("search: unexpected answer")
+			}
+		}
+	}
 	return uris, nil
 }
 
 // found is a search's answer made from its tracks' metadata: the songs in
 // Spotify's order, then their albums and their artists, each once, in the
-// order they first appear among the songs.
-func found(uris []string, meta map[string]*metadatapb.Track) spotify.Results {
+// order they first appear among the songs. Songs found without any metadata
+// that could be read are an error, not an empty answer.
+func found(uris []string, meta map[string]*metadatapb.Track) (spotify.Results, error) {
 	var r spotify.Results
 	seen := map[string]bool{}
 	for _, u := range uris {
@@ -162,7 +177,10 @@ func found(uris []string, meta map[string]*metadatapb.Track) spotify.Results {
 			}
 		}
 	}
-	return r
+	if len(uris) > 0 && len(r.Tracks) == 0 {
+		return spotify.Results{}, fmt.Errorf("search: no metadata for the %d songs found", len(uris))
+	}
+	return r, nil
 }
 
 // release is an album's metadata as a search or an artist's page lists it.
@@ -234,10 +252,7 @@ func (s *Librespot) Artist(ctx context.Context, uri string) (spotify.ArtistPage,
 // and their releases'.
 func artistPage(uri string, a *metadatapb.Artist, top []string, tracks map[string]*metadatapb.Track,
 	albums, singles []string, rels map[string]*metadatapb.Album) spotify.ArtistPage {
-	pg := spotify.ArtistPage{Artist: spotify.Artist{URI: uri, Name: a.GetName(), Photo: cover(a.GetPortraitGroup().GetImage())}}
-	if pg.Photo == "" {
-		pg.Photo = cover(a.GetPortrait())
-	}
+	pg := spotify.ArtistPage{Artist: spotify.Artist{URI: uri, Name: a.GetName(), Photo: artistPhoto(a)}}
 	for _, u := range top {
 		if t := tracks[u]; t != nil {
 			pg.Top = append(pg.Top, track(strings.TrimPrefix(u, "spotify:track:"), t))
@@ -245,6 +260,15 @@ func artistPage(uri string, a *metadatapb.Artist, top []string, tracks map[strin
 	}
 	pg.Albums, pg.Singles = newest(albums, rels), newest(singles, rels)
 	return pg
+}
+
+// artistPhoto is an artist's photo: from their portrait group, or else their
+// portrait.
+func artistPhoto(a *metadatapb.Artist) string {
+	if p := cover(a.GetPortraitGroup().GetImage()); p != "" {
+		return p
+	}
+	return cover(a.GetPortrait())
 }
 
 // topTracks are the URIs of an artist's most played songs in country, or in
@@ -326,6 +350,9 @@ func metadata[T any, P interface {
 			})
 		}
 		resp, err := sp.ExtendedMetadata(ctx, req)
+		if status := (*librespot.HTTPStatusError)(nil); errors.As(err, &status) && status.StatusCode == http.StatusTooManyRequests {
+			return nil, &spotify.Throttled{Wait: searchWait} // it says nothing of how long
+		}
 		if err != nil {
 			return nil, err
 		}

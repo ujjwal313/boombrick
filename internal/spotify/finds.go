@@ -103,21 +103,24 @@ func (l *Library) dueFind(e *find) bool {
 // with mu held.
 func (l *Library) askFind(ctx context.Context, key string, e *find, fetch func(context.Context) (any, error)) {
 	e.busy = true
-	l.wg.Go(func() { l.fillFind(ctx, key, e, fetch) })
+	gen := l.gen
+	l.wg.Go(func() { l.fillFind(ctx, key, e, gen, fetch) })
 }
 
 // fillFind asks for e and keeps the answer. A failure keeps what was had,
 // with the error. An asking cancelled, by a newer search or by Close, is no
 // failure and leaves e as it was; its end is still signalled, unless by
-// Close, as its query may have been typed again meanwhile.
-func (l *Library) fillFind(ctx context.Context, key string, e *find, fetch func(context.Context) (any, error)) {
+// Close, as its query may have been typed again meanwhile. An answer that
+// comes after a forget is the old account's: neither it nor its refusal's
+// hold is kept.
+func (l *Library) fillFind(ctx context.Context, key string, e *find, gen int, fetch func(context.Context) (any, error)) {
 	actx, cancel := context.WithTimeout(ctx, findFor)
 	v, err := fetch(actx)
 	cancel()
 	cancelled := err != nil && ctx.Err() != nil
 	l.mu.Lock()
 	e.busy = false
-	if !cancelled {
+	if !cancelled && gen == l.gen {
 		e.tried = l.now()
 		if err != nil {
 			e.err = err
