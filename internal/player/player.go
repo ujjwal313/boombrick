@@ -287,6 +287,10 @@ func (p *Player) Close() error {
 	return p.engine.Close()
 }
 
+// SetEQ sets the equaliser the output goes through, heard from the engine's
+// next chunk; nil is flat.
+func (p *Player) SetEQ(q *audio.EQ) { p.engine.SetEQ(q) }
+
 // SetLevelling turns ReplayGain levelling on or off for tracks opened from now.
 func (p *Player) SetLevelling(on bool) {
 	p.mu.Lock()

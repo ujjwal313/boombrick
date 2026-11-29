@@ -90,6 +90,7 @@ type Engine struct {
 	back     int64 // source frames the pause took off Frame, which the replay restores
 	fadeOut  fadeOut
 	fadeEnd  fadeEnd
+	eq       *EQ           // the curve the output goes through; nil is flat
 	release  chan struct{} // closed once the loop has let go of the output; nil when none is asked for
 	closed   bool
 	st       Status
@@ -308,6 +309,10 @@ func (e *Engine) FadeEnd(src Source, d time.Duration) {
 	e.set(func() { e.fadeEnd = fadeEnd{src: src, frames: max(frames, 1)} })
 }
 
+// SetEQ sets the equaliser the output goes through, from the next chunk on;
+// nil is flat. It carries on across sources, seeks and pauses.
+func (e *Engine) SetEQ(q *EQ) { e.set(func() { e.eq = q }) }
+
 // CancelFade ends FadeOut and FadeEnd, at full volume again.
 func (e *Engine) CancelFade() { e.set(func() { e.fadeOut, e.fadeEnd = fadeOut{}, fadeEnd{} }) }
 
@@ -365,6 +370,7 @@ func (e *Engine) loop() {
 	pcm := make([]int16, len(out))
 	hist := newRing(2 * history)
 	again := make([]int16, 2*history)
+	var eq eqStage
 	for {
 		e.mu.Lock()
 		switch {
@@ -386,6 +392,7 @@ func (e *Engine) loop() {
 			}
 			e.mu.Unlock()
 			rs.Reset()
+			eq.reset()
 			hist.clear()
 			// A source that ended has already left the device to play out;
 			// only an interrupted one is cut off. One handed over again is
@@ -403,6 +410,7 @@ func (e *Engine) loop() {
 			e.mu.Unlock()
 			err := cur.SeekFrame(frame)
 			rs.Reset()
+			eq.reset()
 			hist.clear()
 			e.drop()
 			if err == nil {
@@ -448,7 +456,7 @@ func (e *Engine) loop() {
 			continue
 		}
 		cur, rate, replay, back := e.cur, e.st.Rate, e.replay, e.back
-		frame, fo, fe := e.st.Frame, e.fadeOut, e.fadeEnd
+		frame, fo, fe, curve := e.st.Frame, e.fadeOut, e.fadeEnd, e.eq
 		e.replay, e.back, e.quiet = 0, 0, false
 		e.mu.Unlock()
 
@@ -478,6 +486,7 @@ func (e *Engine) loop() {
 				fadeTail(in[:2*n], frame, cur.Frames(), fe.frames)
 			}
 			k = rs.Process(rate, OutputRate, in[:2*n], out)
+			eq.process(out[:2*k], curve)
 			if fo.total > 0 {
 				fadeDown(out[:2*k], fo)
 			}
