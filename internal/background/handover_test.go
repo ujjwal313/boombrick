@@ -310,7 +310,9 @@ func TestTakeBack(t *testing.T) {
 	sleep := player.Sleep{Mode: player.Sleep45, At: time.Now().Add(time.Hour)}
 	st := &store{h: resume.Handover{Playing: true, Sleep: sleep}}
 	r := &restorer{lock: path}
-	TakeBack(path, 5*time.Second, r, st.funcs(), discard)
+	if !TakeBack(path, 5*time.Second, r, st.funcs(), discard) {
+		t.Fatal("taken back, yet a background player is said to be left")
+	}
 	if _, held, _ := Holder(path); held {
 		t.Fatal("the background player still holds the lock")
 	}
@@ -318,6 +320,25 @@ func TestTakeBack(t *testing.T) {
 		t.Fatal("the queue was restored while the background player held the lock")
 	}
 	if len(r.restored) != 1 || r.toggles != 1 || !slices.Equal(r.resumed, []player.Sleep{sleep}) {
+		t.Fatalf("restored %d, toggles %d, sleep timers %v", len(r.restored), r.toggles, r.resumed)
+	}
+	if st.h != (resume.Handover{}) {
+		t.Fatalf("the hand-over wasn't cleared: %+v", st.h)
+	}
+}
+
+// Music the headphones paused in the background comes back paused, with the
+// sleep timer handed back; the hand-over is then cleared.
+func TestTakeBackPausedMusicKeepsItsSleepTimer(t *testing.T) {
+	path := lockPath(t)
+	startHolder(t, "hold", path)
+	sleep := player.Sleep{Mode: player.Sleep30, At: time.Now().Add(time.Hour)}
+	st := &store{h: resume.Handover{Sleep: sleep}}
+	r := &restorer{lock: path}
+	if !TakeBack(path, 5*time.Second, r, st.funcs(), discard) {
+		t.Fatal("taken back, yet a background player is said to be left")
+	}
+	if len(r.restored) != 1 || r.toggles != 0 || !slices.Equal(r.resumed, []player.Sleep{sleep}) {
 		t.Fatalf("restored %d, toggles %d, sleep timers %v", len(r.restored), r.toggles, r.resumed)
 	}
 	if st.h != (resume.Handover{}) {
@@ -429,7 +450,9 @@ func TestTakeBackFromAPlayerThatCantBeStopped(t *testing.T) {
 	sleep := player.Sleep{Mode: player.Sleep45, At: time.Now().Add(time.Hour)}
 	st := &store{h: resume.Handover{Playing: true, Sleep: sleep}}
 	r := &restorer{}
-	TakeBack(path, time.Second, r, st.funcs(), discard)
+	if TakeBack(path, time.Second, r, st.funcs(), discard) {
+		t.Fatal("a player that couldn't be stopped is said to be gone")
+	}
 	if len(r.restored) != 1 || r.toggles != 0 || len(r.resumed) != 0 {
 		t.Fatalf("restored %d, toggles %d, sleep timers %v", len(r.restored), r.toggles, r.resumed)
 	}

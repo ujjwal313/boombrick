@@ -89,16 +89,19 @@ type Store struct {
 // TakeBack takes the music back from a background player holding the lock at
 // lock, giving it up to wait to stop, and restores the queue into p. Taken
 // from a player that held the lock, and restored, the music plays on where it
-// got to, with the sleep timer's time left. With none holding it but "playing"
+// got to, with the sleep timer's time left; music the headphones had paused
+// there comes back paused, with its timer. With none holding it but "playing"
 // saved, one died, as in a crash or a power cut, and the queue stays paused.
 // What the hand-over left is then cleared, so it is used once. When the
 // player can't be stopped the queue is restored paused and the hand-over is
-// left for the next launch.
-func TakeBack(lock string, wait time.Duration, p Restorer, s Store, log *slog.Logger) {
+// left for the next launch. It reports whether no background player is left:
+// false when one couldn't be stopped, and may still be playing.
+func TakeBack(lock string, wait time.Duration, p Restorer, s Store, log *slog.Logger) (gone bool) {
 	took, stopErr := Stop(lock, wait)
 	if stopErr != nil {
 		log.Warn("take the music back", "err", stopErr)
 	}
+	gone = stopErr == nil
 	restored := false
 	if snap, ok, err := s.Load(); err != nil {
 		log.Warn("load saved queue", "err", err)
@@ -106,15 +109,15 @@ func TakeBack(lock string, wait time.Duration, p Restorer, s Store, log *slog.Lo
 		restored = p.Restore(snap)
 	}
 	if stopErr != nil {
-		return
+		return gone
 	}
 	h, err := s.LoadHandover()
 	if err != nil {
 		log.Warn("load hand-over", "err", err)
-		return
+		return gone
 	}
-	if !h.Playing {
-		return
+	if !h.Playing && h.Sleep.Mode == player.SleepOff {
+		return gone
 	}
 	switch {
 	case !took:
@@ -122,7 +125,10 @@ func TakeBack(lock string, wait time.Duration, p Restorer, s Store, log *slog.Lo
 	case !restored:
 		log.Info("the queue wasn't restored; the music stays as it is")
 	default:
-		p.Toggle()
+		if h.Playing {
+			p.Toggle()
+		}
+		// Music the headphones paused comes back paused, with its timer.
 		if h.Sleep.Mode != player.SleepOff {
 			p.ResumeSleep(h.Sleep)
 		}
@@ -130,4 +136,5 @@ func TakeBack(lock string, wait time.Duration, p Restorer, s Store, log *slog.Lo
 	if err := s.SaveHandover(resume.Handover{}); err != nil {
 		log.Warn("clear hand-over", "err", err)
 	}
+	return gone
 }

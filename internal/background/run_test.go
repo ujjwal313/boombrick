@@ -26,6 +26,8 @@ type fakePlayer struct {
 	toggles, nexts, fades int
 	sleep                 player.Sleep
 	resumed               []player.Sleep
+	releases              int
+	releaseErr            error
 }
 
 func (f *fakePlayer) State() player.State {
@@ -46,6 +48,13 @@ func (f *fakePlayer) FadeOut(time.Duration) {
 	defer f.mu.Unlock()
 	f.fades++
 	f.states = []player.State{{Queued: true}}
+}
+
+func (f *fakePlayer) Release() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.releases++
+	return f.releaseErr
 }
 
 func (f *fakePlayer) ResumeSleep(s player.Sleep) {
@@ -477,4 +486,360 @@ func TestAFailedSoundCardIsLogged(t *testing.T) {
 			t.Fatalf("the log says %q", s)
 		}
 	})
+}
+
+// Music the headphones paused waits for them: the sound card is let go once,
+// the queue is still saved and the Brick kept awake, and after headsetWait it
+// stops as any stop does.
+func TestWaitsForTheHeadphones(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		p := &fakePlayer{states: []player.State{playing, playing, gap}}
+		r := &record{}
+		o := options(p, r)
+		o.Every, o.SaveEvery = time.Second, 5*time.Second
+		o.StayAwake = filepath.Join(t.TempDir(), "stay_awake")
+		// Between the look at 1.25 s, which hears music, and the one at 2.25 s.
+		o.HeadsetPaused = func() time.Time { return start.Add(2 * time.Second) }
+		if err := Run(context.Background(), o); err != nil {
+			t.Fatal(err)
+		}
+		// From 2.25 s it waits, until the look at 602.25 s finds the wait
+		// over: that look counts as the first quiet one, and Run stops.
+		if took := time.Since(start); took != 602250*time.Millisecond {
+			t.Fatalf("stopped %v in, want 10m2.25s", took)
+		}
+		if p.releases != 1 {
+			t.Fatalf("let go of the sound card %d times, want once", p.releases)
+		}
+		if !slices.Equal(r.handovers, []resume.Handover{{}}) || r.saves < 100 {
+			t.Fatalf("hand-overs %+v, saves %d", r.handovers, r.saves)
+		}
+		if _, err := os.Stat(o.StayAwake); !os.IsNotExist(err) {
+			t.Fatal("stopped, the keep-awake file is still there")
+		}
+	})
+}
+
+// Play from the headphones within the wait carries on.
+func TestTheHeadphonesPlayAgain(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		p := &fakePlayer{states: []player.State{playing, playing, gap, gap, gap, playing}}
+		r := &record{}
+		o := options(p, r)
+		o.Every = time.Second
+		o.HeadsetPaused = func() time.Time { return start.Add(2 * time.Second) }
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error)
+		go func() { done <- Run(ctx, o) }()
+		time.Sleep(30 * time.Minute)
+		cancel()
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+		if p.releases != 1 || !slices.Equal(r.handovers, []resume.Handover{{Playing: true}}) {
+			t.Fatalf("released %d times, hand-overs %+v; want once, then taken back playing", p.releases, r.handovers)
+		}
+	})
+}
+
+// A headphone pause from before the music last played isn't what stopped it:
+// the end of the queue stops Run after the quiet second, as before.
+func TestAnEarlierHeadphonePauseDoesntWait(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		p := &fakePlayer{states: []player.State{playing, playing, gap}}
+		r := &record{}
+		o := options(p, r)
+		o.Every = time.Second
+		o.HeadsetPaused = func() time.Time { return start.Add(time.Second) } // before the look at 1.25 s
+		if err := Run(context.Background(), o); err != nil {
+			t.Fatal(err)
+		}
+		if took := time.Since(start); took != 3250*time.Millisecond || p.releases != 0 {
+			t.Fatalf("stopped %v in, released %d times; want 3.25s and never", took, p.releases)
+		}
+	})
+}
+
+// A stall before the headphones paused doesn't count towards StallLimit once
+// they play again.
+func TestAStallBeforeTheWaitIsForgotten(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		// Stalled at 1.25 s and 2.25 s, paused at 3 s, stalled again at
+		// 4.25 s and 5.25 s: two seconds each time, under the limit of three.
+		p := &fakePlayer{states: []player.State{playing, stalled, stalled, gap, stalled, stalled, playing}}
+		r := &record{}
+		o := options(p, r)
+		o.Every, o.StallLimit = time.Second, 3*time.Second
+		o.HeadsetPaused = func() time.Time { return start.Add(3 * time.Second) }
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error)
+		go func() { done <- Run(ctx, o) }()
+		time.Sleep(10 * time.Second)
+		cancel()
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(r.handovers, []resume.Handover{{Playing: true}}) {
+			t.Fatalf("hand-overs %+v, want taken back playing", r.handovers)
+		}
+	})
+}
+
+// A sound card that won't let go ends the wait at once.
+func TestAStuckCardEndsTheWait(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		p := &fakePlayer{states: []player.State{playing, playing, gap}, releaseErr: errors.New("stuck")}
+		r := &record{}
+		o := options(p, r)
+		o.Every = time.Second
+		var log bytes.Buffer
+		o.Log = slog.New(slog.NewTextHandler(&log, nil))
+		o.HeadsetPaused = func() time.Time { return start.Add(2 * time.Second) }
+		if err := Run(context.Background(), o); err != nil {
+			t.Fatal(err)
+		}
+		if took := time.Since(start); took != 2250*time.Millisecond || !slices.Equal(r.handovers, []resume.Handover{{}}) {
+			t.Fatalf("stopped %v in, hand-overs %+v", took, r.handovers)
+		}
+		if s := log.String(); !strings.Contains(s, "let go of the sound card") || !strings.Contains(s, "stuck") {
+			t.Fatalf("the log says %q", s)
+		}
+	})
+}
+
+// Taken back during the wait, the music is handed back paused.
+func TestTakenBackDuringTheWaitHandsBackPaused(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		p := &fakePlayer{states: []player.State{playing, playing, gap}}
+		r := &record{}
+		o := options(p, r)
+		o.Every = time.Second
+		o.HeadsetPaused = func() time.Time { return start.Add(2 * time.Second) }
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error)
+		go func() { done <- Run(ctx, o) }()
+		time.Sleep(5 * time.Minute)
+		cancel()
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(r.handovers, []resume.Handover{{}}) {
+			t.Fatalf("hand-overs %+v, want the queue paused", r.handovers)
+		}
+	})
+}
+
+// A pause from the headphones before the music has played, as while a stream
+// opens, still hands the music over: Boombrick hears that this player has it,
+// with the sleep timer, and the player waits for the headphones.
+func TestAHeadphonePauseBeforeTheMusicPlaysTakesOver(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		p := &fakePlayer{states: []player.State{loading, loading, gap}}
+		r := &record{}
+		o := options(p, r)
+		o.Every = time.Second
+		o.Sleep = player.Sleep{Mode: player.Sleep30, At: start.Add(time.Hour)}
+		var readyAt time.Duration
+		o.Ready = func() { readyAt = time.Since(start) }
+		// Between the look at 0.5 s, the stream still opening, and the one at 0.75 s.
+		o.HeadsetPaused = func() time.Time { return start.Add(600 * time.Millisecond) }
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error)
+		go func() { done <- Run(ctx, o) }()
+		time.Sleep(5 * time.Minute)
+		cancel()
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+		if readyAt != 750*time.Millisecond {
+			t.Fatalf("said it has the music %v in, want 750ms", readyAt)
+		}
+		if p.releases != 1 || !slices.Equal(p.resumed, []player.Sleep{o.Sleep}) {
+			t.Fatalf("released %d times, sleep timers %v", p.releases, p.resumed)
+		}
+		if !slices.Equal(r.handovers, []resume.Handover{{Sleep: o.Sleep}}) {
+			t.Fatalf("hand-overs %+v, want taken back paused with the sleep timer", r.handovers)
+		}
+	})
+}
+
+// Begun comes once, after the toggle that starts the music and before the
+// first look, so controls started there can't have a press undone by it.
+func TestBegunComesAfterTheFirstToggle(t *testing.T) {
+	p := &fakePlayer{states: []player.State{playing}}
+	r := &record{}
+	o := options(p, r)
+	begun, toggled := 0, -1
+	o.Begun = func() {
+		begun++
+		p.mu.Lock()
+		toggled = p.toggles
+		p.mu.Unlock()
+		if r.count(&r.ready) != 0 {
+			t.Error("Begun came after a look")
+		}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error)
+	go func() { done <- Run(ctx, o) }()
+	eventually(t, "the music to play", func() bool { return r.count(&r.ready) == 1 })
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if begun != 1 || toggled != 1 {
+		t.Fatalf("Begun came %d times, after %d toggles; want once, after 1", begun, toggled)
+	}
+}
+
+// A second pause from the headphones lets go of the card again, even with no
+// look between it and the Play before it: that Play opened the card again.
+func TestASecondHeadphonePauseLetsGoAgain(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		p := &fakePlayer{states: []player.State{playing, playing, gap}}
+		r := &record{}
+		o := options(p, r)
+		o.Every = time.Second
+		// Paused at 2 s; played and paused again at 4.5 s, between two looks.
+		o.HeadsetPaused = func() time.Time {
+			if time.Since(start) < 4500*time.Millisecond {
+				return start.Add(2 * time.Second)
+			}
+			return start.Add(4500 * time.Millisecond)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error)
+		go func() { done <- Run(ctx, o) }()
+		time.Sleep(time.Minute)
+		cancel()
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+		if p.releases != 2 {
+			t.Fatalf("let go of the sound card %d times, want once for each pause", p.releases)
+		}
+	})
+}
+
+// A Play from the headphones that lands after a look found the music paused,
+// but before the card is let go, plays on: the card is let go only while the
+// player is still paused, with the headphones' commands held off.
+func TestAPlayAsTheCardIsLetGoPlaysOn(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		// The look at 2.25 s finds the music paused; by the time the card
+		// would be let go, it plays again.
+		p := &fakePlayer{states: []player.State{playing, playing, gap, playing}}
+		r := &record{}
+		o := options(p, r)
+		o.Every = time.Second
+		o.HeadsetPaused = func() time.Time { return start.Add(2 * time.Second) }
+		holds := 0
+		o.HeadsetHold = func(f func()) { holds++; f() }
+		var log bytes.Buffer
+		o.Log = slog.New(slog.NewTextHandler(&log, nil))
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error)
+		go func() { done <- Run(ctx, o) }()
+		time.Sleep(time.Minute)
+		cancel()
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+		if holds != 1 || p.releases != 0 {
+			t.Fatalf("held %d times, let go of the card %d times; want once and never", holds, p.releases)
+		}
+		if strings.Contains(log.String(), "waiting for them") {
+			t.Fatalf("the log tells of a wait that never was: %q", log.String())
+		}
+		if !slices.Equal(r.handovers, []resume.Handover{{Playing: true}}) {
+			t.Fatalf("hand-overs %+v, want taken back playing", r.handovers)
+		}
+	})
+}
+
+// A sound card that failed ends the headphones' wait at once: no Play would
+// be heard. Run stops after the quiet second, saying why.
+func TestAFailedSoundCardEndsTheWait(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		failed := player.State{Queued: true, Count: 2, Err: errors.New("Device or resource busy")}
+		p := &fakePlayer{states: []player.State{playing, playing, failed}}
+		r := &record{}
+		o := options(p, r)
+		o.Every = time.Second
+		var log bytes.Buffer
+		o.Log = slog.New(slog.NewTextHandler(&log, nil))
+		o.HeadsetPaused = func() time.Time { return start.Add(2 * time.Second) }
+		if err := Run(context.Background(), o); err != nil {
+			t.Fatal(err)
+		}
+		if took := time.Since(start); took != 3250*time.Millisecond || p.releases != 0 {
+			t.Fatalf("stopped %v in, released %d times; want 3.25s and never", took, p.releases)
+		}
+		if !strings.Contains(log.String(), "the sound card failed") {
+			t.Fatalf("the log says %q", log.String())
+		}
+	})
+}
+
+// Taken back, the music is handed back as the player has it then: played
+// from the headphones since the last look, it plays on.
+func TestTakenBackAsThePlayerIsThen(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		p := &fakePlayer{states: []player.State{playing, playing, gap}}
+		r := &record{}
+		o := options(p, r)
+		o.Every = time.Second
+		o.HeadsetPaused = func() time.Time { return start.Add(2 * time.Second) }
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error)
+		go func() { done <- Run(ctx, o) }()
+		time.Sleep(2500 * time.Millisecond) // waiting since the look at 2.25 s
+		p.mu.Lock()
+		p.states = []player.State{playing} // played from the headphones
+		p.mu.Unlock()
+		cancel()
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(r.handovers, []resume.Handover{{Playing: true}}) {
+			t.Fatalf("hand-overs %+v, want taken back playing", r.handovers)
+		}
+	})
+}
+
+// Taken back, Run calls Ending before it reads the player or fades it out, so
+// headphone controls stopped there can't change what it hands back.
+func TestEndingComesBeforeTheTakeBack(t *testing.T) {
+	p := &fakePlayer{states: []player.State{playing}}
+	r := &record{}
+	o := options(p, r)
+	ended, fadesThen := 0, -1
+	o.Ending = func() {
+		ended++
+		p.mu.Lock()
+		fadesThen = p.fades
+		p.mu.Unlock()
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error)
+	go func() { done <- Run(ctx, o) }()
+	eventually(t, "the music to play", func() bool { return r.count(&r.ready) == 1 })
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if ended != 1 || fadesThen != 0 || p.fades != 1 {
+		t.Fatalf("Ending came %d times, after %d fades (%d in all); want once, before the fade", ended, fadesThen, p.fades)
+	}
 }

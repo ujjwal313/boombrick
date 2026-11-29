@@ -21,6 +21,10 @@ const (
 	// readyEvery is how often, at most, the player is looked at until the
 	// music plays, as Boombrick waits to hear that it does before quitting.
 	readyEvery = 250 * time.Millisecond
+	// headsetWait is how long music Bluetooth headphones paused waits for
+	// them to play it again, with the sound card let go, before it counts as
+	// stopped.
+	headsetWait = 10 * time.Minute
 )
 
 // Player is what Run plays with. *player.Player is one.
@@ -28,6 +32,8 @@ type Player interface {
 	State() player.State
 	Toggle()
 	Next()
+	// Release lets go of the sound card; the next play opens it again.
+	Release() error
 	FadeOut(d time.Duration)
 	ResumeSleep(s player.Sleep)
 	Sleep() player.Sleep
@@ -58,39 +64,84 @@ type Options struct {
 	// SoundUsers lists the programs that have the sound card open, for the
 	// log when it fails; nil lists none.
 	SoundUsers func() []string
+	// HeadsetPaused is when Bluetooth headphones last paused the player, zero
+	// if never; nil where there are none.
+	HeadsetPaused func() time.Time
+	// HeadsetHold runs f with the headphones' commands held off, so none can
+	// land between Run finding the music paused and letting go of the sound
+	// card; nil runs f as it is.
+	HeadsetHold func(f func())
+	// Begun is called once Run has started the music, before it first looks:
+	// controls that could pause it start there, so a press can't be undone by
+	// the toggle that starts it. nil for none.
+	Begun func()
+	// Ending is called as Boombrick takes the music back, before Run reads the
+	// player: controls that could change it stop there, so none lands between
+	// what Run hands back and the fade. nil for none.
+	Ending func()
 }
 
 // Run plays the queue its player has restored until ctx ends, as Boombrick
 // takes the music back, or playback stops by itself: the end of the queue,
 // the sleep timer, a stream loading or stalled for StallLimit, every song
-// skipped. Either way it saves the queue's place and, for Boombrick, whether
-// the music was playing: taken back it was, stopped by itself it wasn't. A song
-// still waiting for its download is skipped, since downloads wait for
-// Boombrick, unless it is stopped on, as by the sleep timer. Once the music
-// really plays Run says so and resumes the sleep timer handed over. The
-// keep-awake file is removed when the music stops by itself, but only once it
-// has played: a player that stops first leaves it to Boombrick.
+// skipped. Music that Bluetooth headphones paused waits up to headsetWait
+// for them to play it again, with the sound card let go so a game has sound,
+// before it counts as stopped. Either way it saves the queue's place and,
+// for Boombrick, whether the music was playing: taken back it was, stopped
+// by itself it wasn't. A song still waiting for its download is skipped,
+// since downloads wait for Boombrick, unless it is stopped on, as by the
+// sleep timer. Once the music really plays, or the headphones pause it first,
+// Run says so and resumes the sleep timer handed over. The keep-awake file is
+// removed when the music stops by itself, but only once Run has said so: a
+// player that stops first leaves it to Boombrick.
 func Run(ctx context.Context, o Options) error {
 	p := o.Player
 	p.Toggle()
+	if o.Begun != nil {
+		o.Begun()
+	}
 	every := min(o.Every, readyEvery)
 	tick := time.NewTicker(every)
 	defer tick.Stop()
 	var (
-		ready  bool
-		hushed bool          // the last look heard nothing
-		silent time.Duration // how long nothing has played
-		stuck  time.Duration // how long a stream meant to play has loaded or stalled without a sound
-		skips  int           // songs skipped in a row
-		saved  time.Time
+		ready       bool
+		hushed      bool          // the last look heard nothing
+		silent      time.Duration // how long nothing has played
+		stuck       time.Duration // how long a stream meant to play has loaded or stalled without a sound
+		skips       int           // songs skipped in a row
+		saved       time.Time
+		heard       time.Time // when a look last found the music playing
+		releasedFor time.Time // the headphones' pause the sound card was let go for
 	)
+	// takeOver says, once, that this player has the music, so Boombrick
+	// quits: when it plays, or when the headphones pause it before it has,
+	// as while a stream opens. The sleep timer handed over runs from then.
+	takeOver := func() {
+		if ready {
+			return
+		}
+		ready = true
+		if o.Sleep.Mode != player.SleepOff {
+			p.ResumeSleep(o.Sleep)
+		}
+		o.Ready()
+		every = o.Every
+		tick.Reset(every)
+	}
 	for {
 		select {
 		case <-ctx.Done():
-			return o.takenBack(ready, !hushed)
+			if o.Ending != nil {
+				o.Ending()
+			}
+			return o.takenBack(ready)
 		case <-tick.C:
 		}
+		looked := time.Now()
 		st := p.State()
+		if st.Playing {
+			heard = looked
+		}
 		switch {
 		case st.Waiting && !st.Cued:
 			if st.Index+1 >= st.Count && st.Repeat != player.RepeatAll {
@@ -109,16 +160,28 @@ func Run(ctx context.Context, o Options) error {
 			}
 		case st.Playing && !st.Waiting:
 			hushed, silent, stuck, skips = false, 0, 0, 0
-			if !ready {
-				ready = true
-				if o.Sleep.Mode != player.SleepOff {
-					p.ResumeSleep(o.Sleep)
-				}
-				o.Ready()
-				every = o.Every
-				tick.Reset(every)
-			}
+			takeOver()
 		default:
+			// A sound card that failed ends the wait at once: no Play from
+			// the headphones would be heard.
+			if at, waits := o.headsetWaits(heard); waits && st.Err == nil {
+				hushed, silent, stuck = true, 0, 0
+				takeOver()
+				// Each pause lets go of the card, a second one too: a Play
+				// between two looks opened it again.
+				if !at.Equal(releasedFor) {
+					released, err := o.release()
+					if err != nil {
+						o.Log.Warn("let go of the sound card", "err", err)
+						return o.stopped(ready)
+					}
+					if released {
+						releasedFor = at
+						o.Log.Info("paused from the headphones; waiting for them")
+					}
+				}
+				break
+			}
 			if hushed {
 				silent += every
 			}
@@ -138,11 +201,13 @@ func Run(ctx context.Context, o Options) error {
 }
 
 // takenBack fades the music out and saves its place, with the sleep timer, for
-// Boombrick to carry on from; playing if the last look heard music, so that
+// Boombrick to carry on from; playing if the player plays as it is taken, as
+// the headphones may have played or paused it since the last look, so that
 // music which just stopped by itself, as at the sleep timer's fade, isn't
 // started again. Until Run has resumed the timer the player has none, and the
 // one handed over is handed back.
-func (o Options) takenBack(resumed, heard bool) error {
+func (o Options) takenBack(resumed bool) error {
+	heard := o.Player.State().Playing
 	o.Player.FadeOut(fadeOut)
 	for end := time.Now().Add(fadeOut + time.Second); o.fading() && time.Now().Before(end); {
 		time.Sleep(10 * time.Millisecond)
@@ -164,6 +229,33 @@ func (o Options) stopped(played bool) error {
 		os.Remove(o.StayAwake)
 	}
 	return o.Handover(resume.Handover{})
+}
+
+// headsetWaits reports whether Bluetooth headphones paused the music after it
+// was last heard, less than headsetWait ago, and when.
+func (o Options) headsetWaits(heard time.Time) (time.Time, bool) {
+	if o.HeadsetPaused == nil {
+		return time.Time{}, false
+	}
+	at := o.HeadsetPaused()
+	return at, at.After(heard) && time.Since(at) < headsetWait
+}
+
+// release lets go of the sound card if the player is still paused, with the
+// headphones' commands held off meanwhile, and reports whether it did: a Play
+// that came since the look plays on, and the card is let go at the next pause
+// instead.
+func (o Options) release() (released bool, err error) {
+	hold := o.HeadsetHold
+	if hold == nil {
+		hold = func(f func()) { f() }
+	}
+	hold(func() {
+		if !o.Player.State().Playing {
+			released, err = true, o.Player.Release()
+		}
+	})
+	return released, err
 }
 
 // soundFailed logs the sound card's error, with what has the card open: on
