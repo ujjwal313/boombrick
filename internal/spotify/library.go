@@ -19,6 +19,8 @@ type Client interface {
 	Logout(ctx context.Context) error
 	Playlists(ctx context.Context) ([]Playlist, error)
 	Tracks(ctx context.Context, uri string) ([]Track, error)
+	Search(ctx context.Context, q string) (Results, error)
+	Artist(ctx context.Context, uri string) (ArtistPage, error)
 }
 
 const (
@@ -48,6 +50,7 @@ type Library struct {
 	db    *sql.DB
 	log   *slog.Logger
 	now   func() time.Time
+	after func(d time.Duration, f func()) (stop func() bool) // time.AfterFunc, or a test's clock
 	ready chan struct{}
 	ctx   context.Context
 	stop  context.CancelFunc
@@ -66,6 +69,21 @@ type Library struct {
 	lists     map[string]*list
 	gen       int         // bumped by forget: lists of an older one are dropped
 	trimming  *time.Timer // the next look for track lists no longer in use
+
+	// Searches and artists' pages, in memory only (finds.go). want is the
+	// search waiting for typing to pause, "" for none, and wantAt when it may
+	// be sent; typing on replaces it and bumps typed, so a timer set for an
+	// older one does nothing.
+	finds  map[string]*find
+	uses   uint64 // counts the calls for finds, to order them by use
+	want   string
+	wantAt time.Time
+	typed  uint64
+	timer  func() bool        // stops the timer that sends want; nil when none is set
+	halt   context.CancelFunc // cancels the search sent last
+	// searchHold is when Spotify's last refusal of a search ends; no search
+	// is sent before it, whatever is typed, and Retry doesn't lift it.
+	searchHold time.Time
 }
 
 // list is one list as known: what was had and when, and how asking for it
@@ -85,8 +103,8 @@ type list struct {
 // NewLibrary asks c, keeping lists in db.
 func NewLibrary(c Client, db *sql.DB, log *slog.Logger) *Library {
 	ctx, stop := context.WithCancel(context.Background())
-	return &Library{c: c, db: db, log: log, now: time.Now, ready: make(chan struct{}, 1), ctx: ctx, stop: stop,
-		lists: map[string]*list{}}
+	return &Library{c: c, db: db, log: log, now: time.Now, after: afterFunc, ready: make(chan struct{}, 1), ctx: ctx,
+		stop: stop, lists: map[string]*list{}, finds: map[string]*find{}}
 }
 
 // Ready receives a value when an answer is in.
@@ -96,9 +114,13 @@ func (l *Library) Ready() <-chan struct{} { return l.ready }
 // Library returns, so a screen asks again only when it has changed.
 func (l *Library) Version() uint64 { return l.version.Load() }
 
-// Close stops the asking under way and waits for it.
+// Close stops the asking under way, and the search waiting for typing to
+// pause, and waits for them.
 func (l *Library) Close() {
+	l.mu.Lock()
 	l.stop()
+	l.wait("")
+	l.mu.Unlock()
 	l.wg.Wait()
 	l.mu.Lock()
 	if l.trimming != nil {
@@ -188,6 +210,11 @@ func (l *Library) Retry() {
 			e.tried = time.Time{}
 		}
 	}
+	// A search or a page that failed reads as not failed until it is asked
+	// again, so the screen says it is searching rather than why it failed.
+	for _, e := range l.finds {
+		e.tried, e.err = time.Time{}, nil
+	}
 	l.statusAt = time.Time{}
 }
 
@@ -239,6 +266,8 @@ func (l *Library) forget() {
 	defer l.saving.Unlock()
 	l.mu.Lock()
 	l.lists = map[string]*list{}
+	l.searchHold = time.Time{}
+	l.finds = map[string]*find{} // another account may find other songs, where it is
 	l.gen++
 	l.mu.Unlock()
 	if _, err := l.db.Exec(`DELETE FROM spotify_cache`); err != nil {

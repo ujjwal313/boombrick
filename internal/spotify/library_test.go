@@ -26,6 +26,10 @@ type fakeClient struct {
 	err       error // every list's answer, when set
 	loginErr  error // a sign-in's answer, when set
 	asked     map[string]int
+	// hold, when set, keeps searches waiting until it is closed or their
+	// context ends; ctxs is each query's last search's context.
+	hold chan struct{}
+	ctxs map[string]context.Context
 }
 
 func (f *fakeClient) count(what string) {
@@ -87,6 +91,47 @@ func (f *fakeClient) Tracks(_ context.Context, uri string) ([]Track, error) {
 	return f.tracks[uri], f.err
 }
 
+// Search answers one song named after q.
+func (f *fakeClient) Search(ctx context.Context, q string) (Results, error) {
+	f.count(searchPrefix + q)
+	f.mu.Lock()
+	if f.ctxs == nil {
+		f.ctxs = map[string]context.Context{}
+	}
+	f.ctxs[q] = ctx
+	hold := f.hold
+	f.mu.Unlock()
+	if hold != nil {
+		select {
+		case <-hold:
+		case <-ctx.Done():
+			return Results{}, ctx.Err()
+		}
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.err != nil {
+		return Results{}, f.err
+	}
+	return Results{Tracks: []Track{{ID: q, Title: q}}}, nil
+}
+
+func (f *fakeClient) searchCtx(q string) context.Context {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.ctxs[q]
+}
+
+func (f *fakeClient) Artist(_ context.Context, uri string) (ArtistPage, error) {
+	f.count(artistPrefix + uri)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.err != nil {
+		return ArtistPage{}, f.err
+	}
+	return ArtistPage{Artist: Artist{URI: uri, Name: uri}}, nil
+}
+
 var (
 	gym   = []Playlist{{URI: "spotify:playlist:5ABHKGoOzxkaa28ttQV9sE", Name: "Gym", Owner: "Ujjwal", Count: 1}}
 	songs = []Track{{ID: "3UmaczJpikHgJFyBTAJVoz", Title: "Stan", Artists: []string{"Eminem", "Dido"}, Duration: 404000}}
@@ -102,10 +147,18 @@ func openDB(t *testing.T) *sql.DB {
 	return s.DB
 }
 
-// clock is a time the test moves on.
+// clock is a time the test moves on, with timers that go off, on the test's
+// goroutine, as it passes them.
 type clock struct {
-	mu  sync.Mutex
-	now time.Time
+	mu     sync.Mutex
+	now    time.Time
+	timers []*timer
+}
+
+type timer struct {
+	at   time.Time
+	f    func()
+	done bool // gone off or stopped
 }
 
 func (c *clock) time() time.Time {
@@ -114,10 +167,35 @@ func (c *clock) time() time.Time {
 	return c.now
 }
 
-func (c *clock) advance(d time.Duration) {
+func (c *clock) after(d time.Duration, f func()) func() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	t := &timer{at: c.now.Add(d), f: f}
+	c.timers = append(c.timers, t)
+	return func() bool {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		stopped := !t.done
+		t.done = true
+		return stopped
+	}
+}
+
+func (c *clock) advance(d time.Duration) {
+	c.mu.Lock()
 	c.now = c.now.Add(d)
+	var due []func()
+	for _, t := range c.timers {
+		if !t.done && !c.now.Before(t.at) {
+			t.done = true
+			due = append(due, t.f)
+		}
+	}
+	c.timers = slices.DeleteFunc(c.timers, func(t *timer) bool { return t.done })
+	c.mu.Unlock()
+	for _, f := range due {
+		f()
+	}
 }
 
 // library makes a Library on db with a clock the test moves.
@@ -125,7 +203,7 @@ func library(t *testing.T, c Client, db *sql.DB) (*Library, *clock) {
 	t.Helper()
 	l := NewLibrary(c, db, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	clk := &clock{now: time.Date(2026, 10, 18, 9, 0, 0, 0, time.UTC)}
-	l.now = clk.time
+	l.now, l.after = clk.time, clk.after
 	t.Cleanup(l.Close)
 	return l, clk
 }

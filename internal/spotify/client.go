@@ -195,6 +195,18 @@ func (h *Helper) Tracks(ctx context.Context, uri string) ([]Track, error) {
 	return ts, h.call(ctx, http.MethodGet, "/tracks?uri="+url.QueryEscape(uri), &ts)
 }
 
+// Search finds songs matching q, and the albums and artists of those songs.
+func (h *Helper) Search(ctx context.Context, q string) (Results, error) {
+	var r Results
+	return r, h.call(ctx, http.MethodGet, "/search?q="+url.QueryEscape(q), &r)
+}
+
+// Artist is the page of the artist at uri.
+func (h *Helper) Artist(ctx context.Context, uri string) (ArtistPage, error) {
+	var pg ArtistPage
+	return pg, h.call(ctx, http.MethodGet, "/artist?uri="+url.QueryEscape(uri), &pg)
+}
+
 func (h *Helper) call(ctx context.Context, method, path string, v any) error {
 	resp, err := h.do(ctx, method, path)
 	if err != nil {

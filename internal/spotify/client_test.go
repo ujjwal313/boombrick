@@ -43,6 +43,12 @@ func fakeHelper(socket string) {
 	mux.HandleFunc("GET /tracks", func(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode([]Track{{ID: "t1", Title: r.URL.Query().Get("uri")}})
 	})
+	mux.HandleFunc("GET /search", func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(Results{Tracks: []Track{{ID: "t1", Title: r.URL.Query().Get("q")}}})
+	})
+	mux.HandleFunc("GET /artist", func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(ArtistPage{Artist: Artist{URI: r.URL.Query().Get("uri"), Name: "Radiohead"}})
+	})
 	mux.HandleFunc("GET /streams", func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(strconv.Itoa(int(streams.Load()))))
 	})
@@ -115,6 +121,22 @@ func TestHelperStartsAnswersAndStops(t *testing.T) {
 	case <-exited:
 	case <-time.After(5 * time.Second):
 		t.Fatal("the helper didn't stop")
+	}
+}
+
+// A query reaches the helper as typed, and an artist by its URI.
+func TestHelperSearchesAndOpensArtists(t *testing.T) {
+	h := newHelper(t, os.Args[0])
+	ctx := context.Background()
+	const q = "simon & garfunkel: tum hi ho?"
+	r, err := h.Search(ctx, q)
+	if err != nil || len(r.Tracks) != 1 || r.Tracks[0].Title != q {
+		t.Fatalf("search %+v, %v", r, err)
+	}
+	const uri = "spotify:artist:4Z8W4fKeB5YxbusRsdQVPb"
+	pg, err := h.Artist(ctx, uri)
+	if err != nil || pg.URI != uri || pg.Name != "Radiohead" {
+		t.Fatalf("artist %+v, %v", pg, err)
 	}
 }
 
