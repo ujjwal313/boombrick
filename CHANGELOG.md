@@ -2,6 +2,28 @@
 
 All notable changes to Boombrick. Versions match the release tags.
 
+## [v0.7.0]
+
+### Added
+
+- **Equaliser:** a 10-band equaliser for everything Boombrick plays: your music, downloads, Spotify and radio.
+  - Open it from the new Equaliser row in Settings or in the quick menu. ◀ and ▶ pick a band, from 31 Hz to 16 kHz. ▲ and ▼ raise or lower it 1 dB at a time, up to 12 dB either way. L2 and R2 step through the presets: Flat, Bass, Treble, Vocal, Loudness, Rock, Pop, Electronic, Jazz, Classical and Custom.
+  - Every change is heard at once and kept. Moving a band turns the curve into Custom, and Custom stays as you left it.
+  - The speaker, headphones and Bluetooth each keep a curve of their own. Boombrick switches between them by itself when you plug in headphones or connect Bluetooth, and the page shows which one you're editing.
+  - A curve that boosts lowers the volume a little first, to make room for the boost. Flat leaves the sound as it is and does no extra work.
+  - The curve carries on with **Play in background**.
+  - On CrossMix and Knulli, wired headphones use the speaker's curve for now. Bluetooth gets its own.
+- **Spotify search:** press X on the Spotify tab to search Spotify for songs, albums and artists.
+  - The top songs show as you type. Start shows everything found, and L2 and R2 switch between Songs, Albums and Artists.
+  - A plays the songs found, starting from the one you're on. Y adds a song to the queue, and X imports it to your downloads.
+  - An album opens like a playlist, and X there imports the whole album.
+  - An artist's page shows their 5 most played songs, then their albums and their singles and EPs, newest first.
+  - Offline, results already found stay on screen, dimmed as a playlist's songs are.
+- **Bluetooth headphone controls:** the buttons on Bluetooth headphones and speakers play, pause and skip, in Boombrick and in **Play in background**.
+  - Earbuds that pause when you take one out do that with Boombrick too, and car stereos and watches show the song playing.
+  - Paused from your headphones in the background, the music waits 10 minutes for you to play it again, and lets other apps use the sound meanwhile.
+  - Thanks to Scorch-94, whose Boombrick-B-Side fork this follows.
+
 ## [v0.6.0]
 
 ### Added
