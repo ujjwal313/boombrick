@@ -54,6 +54,11 @@ func TestDefaults(t *testing.T) {
 	if s.Bool(RadioOn) {
 		t.Error("Radio should read false once switched off")
 	}
+	for _, k := range []string{EQSpeaker, EQHeadphones, EQBluetooth} {
+		if got := s.String(k); got != "Flat" {
+			t.Errorf("%s = %q, want Flat", k, got)
+		}
+	}
 }
 
 func TestSetPersists(t *testing.T) {

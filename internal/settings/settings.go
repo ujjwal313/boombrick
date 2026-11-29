@@ -22,6 +22,11 @@ const (
 	SpotifyOn = "integrations.spotify"
 	YouTubeOn = "integrations.youtube"
 	RadioOn   = "integrations.radio"
+	// The equaliser of each output: the preset, and the Custom curve when it
+	// isn't flat, as eq.Setting writes them.
+	EQSpeaker    = "eq.speaker"
+	EQHeadphones = "eq.headphones"
+	EQBluetooth  = "eq.bluetooth"
 )
 
 // Defaults holds the value used for a key that has never been set.
@@ -33,6 +38,9 @@ var Defaults = map[string]string{
 	SpotifyOn:        "true",
 	YouTubeOn:        "true",
 	RadioOn:          "true",
+	EQSpeaker:        "Flat",
+	EQHeadphones:     "Flat",
+	EQBluetooth:      "Flat",
 }
 
 // Settings keeps the table in memory and writes changes behind the caller.
