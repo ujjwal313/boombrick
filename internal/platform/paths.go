@@ -54,6 +54,7 @@ type Profile struct {
 	ReleaseAsset, ReleaseDir, Launcher string
 	tmp                                string // where the power-off files go: /tmp
 	run                                string // Knulli's /var/run
+	device                             string // the launcher's PLATFORM: tg5040 on the Brick, my355 on the Miyoo Flip
 }
 
 // Detect works out the firmware from what its launcher passes. The launch
@@ -90,7 +91,7 @@ func Detect(dir string) Profile {
 			ReleaseAsset: "Boombrick-CrossMix.zip", ReleaseDir: "Apps/Boombrick/", Launcher: "launch.sh"}
 	}
 	if ud := os.Getenv("USERDATA_PATH"); ud != "" {
-		return Profile{Firmware: NextUI, tmp: tmpDir(),
+		return Profile{Firmware: NextUI, tmp: tmpDir(), device: os.Getenv("PLATFORM"),
 			Paths: Paths{
 				Data:     filepath.Join(ud, "Boombrick"),
 				Logs:     envOr("LOGS_PATH", filepath.Join(ud, "logs")),
@@ -137,16 +138,24 @@ func (p Profile) StayAwake() string {
 	return ""
 }
 
-// Pads is how the firmware hands over the Brick's buttons: on Knulli as
+// Pads is how the firmware hands over the device's buttons: on Knulli as
 // game controllers, by the mapping it gives each port, which names the
-// buttons by place unless its Xbox layout for ports is switched on.
+// buttons by place unless its Xbox layout for ports is switched on; on the
+// Miyoo Flip (PLATFORM my355) as keys, as MinUI reads them.
 func (p Profile) Pads() input.Layout {
-	if p.Firmware != Knulli {
-		return input.Layout{}
+	switch {
+	case p.Firmware == Knulli:
+		_, err := os.Stat(filepath.Join(p.run, "ports_xbox_layout.flag"))
+		return input.Layout{Controllers: true, Labelled: err == nil}
+	case p.device == "my355":
+		return input.Layout{Keys: true}
 	}
-	_, err := os.Stat(filepath.Join(p.run, "ports_xbox_layout.flag"))
-	return input.Layout{Controllers: true, Labelled: err == nil}
+	return input.Layout{}
 }
+
+// Device is the device the launcher names in PLATFORM, such as tg5040 for
+// the Brick, or "" under CrossMix, Knulli and on a desktop.
+func (p Profile) Device() string { return p.device }
 
 // FirmwarePower reports whether the firmware keeps Power for itself, as
 // Knulli suspends with it and shuts down when it is held.

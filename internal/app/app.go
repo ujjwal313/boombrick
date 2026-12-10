@@ -332,6 +332,9 @@ func New(opts Options) (*App, error) {
 	}
 	r.SetLogicalSize(theme.DeviceW, theme.DeviceH)
 	sdl.ShowCursor(sdl.DISABLE)
+	if opts.Pads.Keys {
+		opts.Log.Info("buttons read as keys only; the pads below are ignored")
+	}
 	pads := openPads(opts.Pads.Controllers, opts.Log)
 
 	fonts, err := text.NewEngine(assets.Fonts())
@@ -354,7 +357,7 @@ func New(opts Options) (*App, error) {
 		window:     win,
 		renderer:   r,
 		ui:         u,
-		mapper:     input.Mapper{Labelled: opts.Pads.Labelled},
+		mapper:     input.Mapper{Labelled: opts.Pads.Labelled, Keys: opts.Pads.Keys},
 		pads:       pads,
 		repeat:     input.NewRepeater(),
 		home:       home.New(nil),
@@ -943,6 +946,12 @@ func (a *App) timeout(start, now time.Time) time.Duration {
 
 func (a *App) event(ev sdl.Event) {
 	var evs []input.Event
+	if a.mapper.Keys {
+		switch ev.(type) {
+		case *sdl.JoyButtonEvent, *sdl.JoyHatEvent, *sdl.JoyAxisEvent:
+			return // each button came as a key too
+		}
+	}
 	switch e := ev.(type) {
 	case *sdl.QuitEvent:
 		a.quit = true

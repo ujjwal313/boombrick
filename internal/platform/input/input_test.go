@@ -132,6 +132,25 @@ func TestKeys(t *testing.T) {
 	}
 }
 
+// MinUI on the Miyoo Flip, my355, reads every button as a key. Its
+// L1 is Tab, which the desktop's keys make Select.
+func TestFlipKeys(t *testing.T) {
+	m := Mapper{Keys: true}
+	cases := map[int]Button{82: Up, 81: Down, 80: Left, 79: Right, 44: A, 224: B, 225: X, 226: Y,
+		43: L1, 42: R1, 75: L2, 78: R2, 228: Select, 40: Start, 41: Menu, 102: Power, 128: VolUp, 129: VolDown}
+	for code, want := range cases {
+		if got := m.Key(code, true, false); !reflect.DeepEqual(got, []Event{{want, Press}}) {
+			t.Errorf("key %d = %v, want %v press", code, got, want)
+		}
+	}
+	if got := m.Key(44, false, false); !reflect.DeepEqual(got, []Event{{A, Release}}) {
+		t.Errorf("release = %v", got)
+	}
+	if got := m.Key(14, true, false); got != nil {
+		t.Errorf("the desktop's K = %v", got)
+	}
+}
+
 func TestRepeater(t *testing.T) {
 	r := NewRepeater()
 	t0 := time.Unix(0, 0)

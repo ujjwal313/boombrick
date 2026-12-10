@@ -66,4 +66,8 @@ type Layout struct {
 	Controllers bool
 	// Labelled is Mapper.Labelled.
 	Labelled bool
+	// Keys reads the buttons only as keys, as MinUI does on the Miyoo Flip
+	// (my355): the Flip sends each from a joystick as well, which is
+	// ignored. Mapper.Keys reads them.
+	Keys bool
 }

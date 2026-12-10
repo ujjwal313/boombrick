@@ -59,6 +59,16 @@ var desktopKeys = map[int]Button{
 	scancodePower: Power,
 }
 
+// flipKeys is the Miyoo Flip's buttons as keys, from MinUI's my355
+// platform.h. L3 and R3 go unused.
+var flipKeys = map[int]Button{
+	82: Up, 81: Down, 80: Left, 79: Right,
+	44: A, 224: B, 225: X, 226: Y,
+	43: L1, 42: R1, 75: L2, 78: R2,
+	228: Select, 40: Start, 41: Menu,
+	scancodePower: Power, 128: VolUp, 129: VolDown,
+}
+
 // Mapper turns device events into button events. It remembers hat and trigger
 // state so each physical change produces exactly one Press or Release.
 type Mapper struct {
@@ -66,8 +76,11 @@ type Mapper struct {
 	// Brick's labels, as Knulli's does for ports with its Xbox layout
 	// switched on, rather than by place.
 	Labelled bool
-	hat      uint8
-	l2, r2   bool
+	// Keys reads keys as the Miyoo Flip's buttons, by the scancodes MinUI's
+	// my355 platform reads them by, rather than as a desktop's keys.
+	Keys   bool
+	hat    uint8
+	l2, r2 bool
 }
 
 // JoyButton maps a joystick button.
@@ -165,7 +178,11 @@ func (m *Mapper) Key(scancode int, down, osRepeat bool) []Event {
 	if osRepeat {
 		return nil
 	}
-	b, ok := desktopKeys[scancode]
+	keys := desktopKeys
+	if m.Keys {
+		keys = flipKeys
+	}
+	b, ok := keys[scancode]
 	if !ok {
 		return nil
 	}

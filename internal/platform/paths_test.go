@@ -14,7 +14,8 @@ func TestDetectNextUI(t *testing.T) {
 	t.Setenv("USERDATA_PATH", "/mnt/SDCARD/.userdata/tg5040")
 	t.Setenv("SDCARD_PATH", "/mnt/SDCARD")
 	t.Setenv("LOGS_PATH", "/mnt/SDCARD/.userdata/tg5040/logs")
-	want := Profile{Firmware: NextUI, tmp: "/tmp",
+	t.Setenv("PLATFORM", "tg5040")
+	want := Profile{Firmware: NextUI, tmp: "/tmp", device: "tg5040",
 		Paths: Paths{
 			Data:     "/mnt/SDCARD/.userdata/tg5040/Boombrick",
 			Logs:     "/mnt/SDCARD/.userdata/tg5040/logs",
@@ -80,8 +81,8 @@ func TestDetectKnulli(t *testing.T) {
 }
 
 // Knulli hands a port its pads' mappings, which name the buttons by place
-// unless its Xbox layout for ports is switched on. Under the other
-// firmwares the buttons are read by number.
+// unless its Xbox layout for ports is switched on. On the Miyoo Flip they
+// are read as keys. Elsewhere the buttons are read by number.
 func TestPads(t *testing.T) {
 	run := t.TempDir()
 	t.Setenv("BOOMBRICK_RUN", run)
@@ -97,9 +98,15 @@ func TestPads(t *testing.T) {
 		t.Fatalf("Knulli with the Xbox layout: %+v", got)
 	}
 	t.Setenv("BOOMBRICK_PLATFORM", "")
+	t.Setenv("PLATFORM", "tg5040")
 	t.Setenv("USERDATA_PATH", "/mnt/SDCARD/.userdata/tg5040")
 	if got := Detect("").Pads(); got != (input.Layout{}) {
 		t.Fatalf("NextUI: %+v", got)
+	}
+	t.Setenv("PLATFORM", "my355")
+	t.Setenv("USERDATA_PATH", "/mnt/SDCARD/.userdata/my355")
+	if got := Detect("").Pads(); got != (input.Layout{Keys: true}) {
+		t.Fatalf("the Miyoo Flip: %+v", got)
 	}
 }
 

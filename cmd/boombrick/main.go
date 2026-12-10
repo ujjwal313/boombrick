@@ -98,7 +98,11 @@ func run(started time.Time) error {
 		logOut = io.MultiWriter(os.Stderr, logFile)
 	}
 	log := slog.New(slog.NewTextHandler(logOut, nil))
-	log.Info("starting", "version", version.Version, "firmware", prof.Firmware, "data", paths.Data)
+	start := []any{"version", version.Version, "firmware", prof.Firmware, "data", paths.Data}
+	if d := prof.Device(); d != "" {
+		start = append(start, "device", d)
+	}
+	log.Info("starting", start...)
 	// Perf mode logs the launch's stages, then memory, CPU and frame times
 	// every 10 s.
 	var rec *perf.Recorder

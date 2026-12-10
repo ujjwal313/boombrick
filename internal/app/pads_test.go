@@ -97,6 +97,26 @@ func TestMenuWithStartQuits(t *testing.T) {
 	}
 }
 
+// The Miyoo Flip sends each button as a key, which MinUI's my355 platform
+// reads, and from a joystick as well. With its layout only the key is heard,
+// so a press of the D-pad moves once.
+func TestFlipButtonsAreHeardOnce(t *testing.T) {
+	a, tab := darkApp(nil)
+	a.mapper.Keys = true
+	for _, ev := range []sdl.Event{
+		&sdl.KeyboardEvent{Type: sdl.KEYDOWN, Keysym: sdl.Keysym{Scancode: sdl.SCANCODE_DOWN}},
+		&sdl.JoyHatEvent{Type: sdl.JOYHATMOTION, Value: sdl.HAT_DOWN},
+		&sdl.KeyboardEvent{Type: sdl.KEYDOWN, Keysym: sdl.Keysym{Scancode: sdl.SCANCODE_SPACE}},
+		&sdl.JoyButtonEvent{Type: sdl.JOYBUTTONDOWN, Button: 1, State: sdl.PRESSED},
+		&sdl.JoyAxisEvent{Type: sdl.JOYAXISMOTION, Axis: 2, Value: 32767},
+	} {
+		a.event(ev)
+	}
+	if want := []input.Button{input.Down, input.A}; !slices.Equal(tab.got, want) {
+		t.Fatalf("the screen heard %v, want %v", tab.got, want)
+	}
+}
+
 // Alt+F4 is how Batocera's hotkeys, which Knulli has, ask a port to quit.
 func TestAltF4Quits(t *testing.T) {
 	a, _ := darkApp(nil)
