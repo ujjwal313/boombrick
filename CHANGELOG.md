@@ -2,6 +2,13 @@
 
 All notable changes to Boombrick. Versions match the release tags.
 
+## [v0.7.1]
+
+### Fixed
+
+- **Miyoo Flip:** each press of the D-pad moved twice. The Flip sends every button both as a key and from a joystick, and Boombrick read both; it now reads only the keys. The Flip isn't a supported device, and nothing changes on the Brick.
+- The log's first line names the device the firmware reports, such as `tg5040` on the Brick.
+
 ## [v0.7.0]
 
 ### Added
