@@ -17,7 +17,7 @@ See [CHANGELOG.md](CHANGELOG.md) for what each release adds.
 - **Every script:** titles and lyrics in Japanese, Chinese, Korean, Arabic, Hebrew, Thai, Hindi and the other main Indian scripts, and emoji. Each script's font is downloaded over Wi-Fi the first time it's needed, then kept on the card.
 - **YouTube Music:** search, browse albums and artists, and download songs as tagged Opus files with covers and lyrics. A song that is still downloading plays as soon as it lands.
 - **Spotify** (Premium): sign in with a code on your phone, then play Liked Songs and your playlists, Spotify's own mixes included, in the same queue as your music, or search Spotify for songs, albums and artists. Streams play at 96, 160 or 320 kbps over Wi-Fi.
-- **Spotify import:** download your playlists' songs, or Liked Songs, from YouTube Music to keep them offline. Each song is matched by its ISRC, or its title, artist and length, and you check the doubtful ones. A Spotify song with a downloaded copy plays the copy, without Wi-Fi.
+- **Spotify import:** download your playlists' songs, Liked Songs, a single song or an album you found in search, from YouTube Music to keep them offline. Each song is matched by its ISRC, or its title, artist and length, and you check the doubtful ones. A Spotify song with a downloaded copy plays the copy, without Wi-Fi.
 - **Internet radio:** browse and search stations from Radio Browser, save your favourites, and see the song a station is playing.
 - **Sleep timer:** 15 to 60 minutes, or the end of the track or album, with a fade.
 - **Play in background** from the quick menu: the music goes on after you leave Boombrick, as while you play a game, with the volume keys as usual. Open Boombrick again to take it back.
@@ -55,8 +55,8 @@ The Downloader card updates yt-dlp, which YouTube Music downloads use, the same 
 | D-pad | Move |
 | A | Play or open |
 | B | Back |
-| X | Download (YouTube Music); search (Spotify, Radio); shuffle an artist or a genre (Library) |
-| Y | Add to the queue; save a station (Radio); on Now Playing, lyrics |
+| X | Download (YouTube Music); search (Spotify, Radio); import a playlist, album or song (Spotify); shuffle an artist or a genre (Library); move a song (Queue) |
+| Y | Add to the queue; import a playlist (Spotify tab); save a station (Radio); remove a song (Queue); on Now Playing, lyrics |
 | L1, R1 | Switch tabs; on Now Playing, previous and next track |
 | L2, R2 | Filters in the Library, YouTube Music, Spotify search and Radio; presets on the Equaliser; on Now Playing and Lyrics, 10 s back and on, or hold to rewind and fast-forward |
 | Start | Now Playing |
